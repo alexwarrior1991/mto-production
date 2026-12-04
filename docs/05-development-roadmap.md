@@ -24,13 +24,24 @@
   `mto-stock` al enviarlo: idempotente por su línea, contra el proyecto `EP-<id>` del paquete, con la cuenta
   de servicio `mto-production-svc`. Un almacén que no contesta o dice que no deja la línea para reintentar
   (`POST .../materials/{lineId}/sync`) y nunca deshace el envío del parte.
+- **Fase 5, avisos.** `mto-production` es fuente de `mto-notification` (la categoría `PRODUCTION`, su cola
+  `mto.notification.production.queue` y `ProductionSourceAdapter`): un parte enviado avisa a
+  `mto-production-manager`, uno rechazado al jefe de su equipo, y un hito alcanzado a `mto-production-manager`,
+  con enlaces a `produccion/partes/{id}`, `produccion/vias/{trackId}` y `produccion`. Las dos aplicaciones
+  enseñan la categoría «Producción» en el registro. `mto-configuration` y `mto-resources` anotan a este servicio
+  entre sus consumidores.
 
 ## Siguiente
 
 - **Revisar el catálogo y la propuesta de cantones con la documentación de diseño de la catenaria** (OCS
   preliminary design, procedimientos de montaje), cuando esté accesible: qué códigos de anclaje delimitan un
   cantón y si falta o sobra alguna actividad.
-- **Fase 5, avisos.** `mto-production` como fuente de `mto-notification`, y el e2e.
+- **El e2e de Playwright** (`mto-frontend/e2e/`, que recorre las dos aplicaciones): republicar los perfiles de una
+  vía, crear un equipo de construcción en Recursos, registrar un parte con avance y material, enviarlo y
+  aprobarlo, y ver el avance en el panel y en la tira. Espera a que la imagen de este servicio esté publicada:
+  `mto-platform/scripts/e2e.sh` usa la publicada de cada hermano.
+- **El perfil de puesto `mto-position-chief-construction`** en `mto-platform`, con su categoría en el informe
+  de puestos y perfiles de `mto-resources`.
 
 ## Fuera, a propósito
 
