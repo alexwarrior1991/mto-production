@@ -39,6 +39,7 @@ import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportPersonRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProductionTeamRepository;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.MaterialUsage;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.MaterialUsageRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressEntryRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressQueryRepository;
@@ -57,7 +58,6 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -158,8 +158,12 @@ class DailyReportServiceImpl implements DailyReportService {
     @Override
     @Transactional
     public void delete(UUID id) {
-        // Sus personas y sus lineas se van con el: ON DELETE CASCADE.
         DailyReport report = editable(id);
+        // Un parte rechazado vuelve a borrador con su material ya fuera del almacen: ese no se borra, ni el que
+        // tiene una salida sin respuesta. Sus lineas se borran una a una, para que quede su revision.
+        List<MaterialUsage> materials = materialRepository.findByReport(id);
+        materials.forEach(usage -> MaterialUsageServiceImpl.requireRemovable(report, usage));
+        materialRepository.deleteAll(materials);
         entryRepository.deleteAll(entryRepository.findByReport(id));
         personRepository.deleteAll(personRepository.findByReport(id));
         repository.delete(report);
@@ -342,8 +346,10 @@ class DailyReportServiceImpl implements DailyReportService {
                 .filter(candidate -> candidate.getScope() == activity.getScope() && Boolean.TRUE.equals(candidate.getActive()))
                 .toList();
 
-        List<ProgressEntryResponse> recorded = new ArrayList<>();
-        for (UUID elementId : request.elementIds()) {
+        // Se inserta en orden de id, no en el de la peticion: dos partes que registran los mismos elementos a la vez
+        // en distinto orden se esperarian uno a otro en el indice unico (un interbloqueo, 500 en vez de 409).
+        Map<UUID, ProgressEntryResponse> recordedById = new HashMap<>();
+        for (UUID elementId : request.elementIds().stream().sorted().toList()) {
             WorkElement element = Optional.ofNullable(elements.get(elementId))
                     .orElseThrow(() -> new NotFoundException("Work element", elementId));
             requireRecordable(report, activity, element);
@@ -358,11 +364,11 @@ class DailyReportServiceImpl implements DailyReportService {
                     .quantity(BigDecimal.ONE)
                     .notes(normalize(request.notes()))
                     .build());
-            recorded.add(toResponse(entry, previousNotDone(activity, element, sameScope, done.getOrDefault(elementId, Set.of()))));
+            // Cada una se escribe ya: aqui salta el indice unico si otro parte registro lo mismo a la vez (409).
+            entryRepository.flush();
+            recordedById.put(elementId, toResponse(entry, previousNotDone(activity, element, sameScope, done.getOrDefault(elementId, Set.of()))));
         }
-        // Aqui salta el indice unico si otro parte registro lo mismo a la vez: 409.
-        entryRepository.flush();
-        return recorded;
+        return request.elementIds().stream().map(recordedById::get).toList();
     }
 
     /** Una actividad que se mide en metros, sobre un canton: con su fila bloqueada, para que la suma no pase de su longitud. */

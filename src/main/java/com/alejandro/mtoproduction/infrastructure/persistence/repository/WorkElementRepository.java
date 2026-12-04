@@ -124,6 +124,28 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
     );
 
     /**
+     * Un seccionador de poste que llego antes que su perfil se quedo sin via, sin kp y sin orden (su evento solo
+     * trae los suyos propios): los toma de su poste cuando llega. Solo lo que le falta: la via y el kp que trajo
+     * son suyos. Su paquete se lo da despues {@link #propagatePackageToTrack}.
+     */
+    @Modifying
+    @Query(value = """
+            update work_element
+               set track_id = coalesce(track_id, :trackId),
+                   kp = coalesce(kp, :kp),
+                   order_in_track = :orderInTrack,
+                   updated_at = now()
+             where type = 'DISCONNECTOR' and parent_source_id = :profileId
+               and (track_id is null or kp is null or order_in_track is distinct from :orderInTrack)
+            """, nativeQuery = true)
+    int propagateProfileToDisconnectors(
+            @Param("profileId") Long profileId,
+            @Param("trackId") Long trackId,
+            @Param("kp") BigDecimal kp,
+            @Param("orderInTrack") Integer orderInTrack
+    );
+
+    /**
      * El paquete de una via llega a sus seccionadores y aisladores: su evento no lo trae, y pasar una via a
      * otro paquete solo republica sus perfiles.
      */

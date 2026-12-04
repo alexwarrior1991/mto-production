@@ -106,17 +106,23 @@ reservas: se apunta lo que se gastó.
 - Se apunta y se quita en un borrador. La línea guarda una copia del código, el nombre y la unidad del
   material, pedida al almacén al apuntarla; si no contesta, se apunta sin ella.
 - **Nada sale del almacén hasta que el parte se envía.** Entonces cada línea es una salida de `mto-stock`
-  contra el proyecto del paquete (`EP-<id>`; sin proyecto allí, sale sin él), con el código del parte como
+  contra el proyecto del paquete (`EP-<id>`), con el código del parte como
   referencia externa y **la propia línea como clave de idempotencia**
   (`mto-production:material-usage:<id>`): repetirla, o pedirla dos veces a la vez, no saca el material dos
-  veces. El proyecto se guarda en la línea en cuanto se encuentra, para que el cuerpo sea el mismo en cada
-  reintento.
+  veces. El proyecto se guarda en la línea en cuanto se encuentra, y **sin él no se pide la salida**: el
+  cuerpo tiene que ser el mismo en cada reintento, y una salida sin proyecto repetida después con él sería otra
+  petición con la misma clave (409 `IDEM-001` del almacén, con el material quizá ya fuera). `mto-stock` crea
+  ese proyecto al recibir el paquete; mientras no lo tenga, la línea espera (`FAILED`, con su motivo).
 - **El almacén nunca falla el parte.** Las salidas se piden después de confirmar el envío, fuera de su
   transacción: si `mto-stock` no contesta la línea queda `FAILED`, y si dice que no, `REJECTED` con su código
-  y su motivo. Se reintenta con `sync`, dentro del ámbito de quien escribe. Con `app.stock.enabled=false`
+  y su motivo. Al enviar, la pasada para en la primera línea que el almacén no contesta (las demás siguen
+  `PENDING`): esperar a cada una pasaría del tiempo que el gateway da a la petición. Se reintenta con `sync`,
+  dentro del ámbito de quien escribe. Con `app.stock.enabled=false`
   las líneas se quedan `PENDING`.
 - Lo que ya salió (`SYNCED`) no cambia ni se quita, tampoco en un parte devuelto a borrador: el material
-  salió del almacén. Al volver a enviarlo solo se piden las líneas que faltan.
+  salió del almacén. Tampoco se quita la que se quedó sin respuesta (`FAILED`): su salida pudo llegar, y solo
+  su clave lo confirma. Se quitan la que aún no se pidió y la que el almacén rechazó. Un borrador con una línea
+  que no se puede quitar tampoco se borra (409 `RPT-001`). Al volver a enviarlo solo se piden las que faltan.
 
 ## Avance
 

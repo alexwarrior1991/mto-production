@@ -45,6 +45,14 @@ public interface ProgressEntryRepository extends JpaRepository<ProgressEntry, UU
             """)
     BigDecimal sumOnWireRun(@Param("activityId") UUID activityId, @Param("wireRunId") UUID wireRunId);
 
+    /** Lo mas que una actividad lleva registrado sobre un canton: de ahi no baja su longitud. */
+    @Query(value = """
+            select coalesce(max(metres), 0) from (
+                select sum(quantity) as metres from progress_entry where wire_run_id = :wireRunId group by activity_id
+            ) recorded
+            """, nativeQuery = true)
+    BigDecimal maxRecordedOnWireRun(@Param("wireRunId") UUID wireRunId);
+
     @Query("select count(entry) > 0 from ProgressEntry entry where entry.wireRun.id = :wireRunId")
     boolean existsOnWireRun(@Param("wireRunId") UUID wireRunId);
 }

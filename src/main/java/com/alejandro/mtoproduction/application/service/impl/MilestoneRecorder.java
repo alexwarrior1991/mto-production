@@ -48,6 +48,8 @@ class MilestoneRecorder {
         if (activities.isEmpty()) {
             return;
         }
+        // Antes de la primera cuenta: el segundo de dos envios a la vez espera aqui y ya ve el primero.
+        progressRepository.lockMilestones(report.getExecutionPackageId());
 
         for (Map.Entry<Long, Set<UUID>> touched : touchedByTrack.entrySet()) {
             Long trackId = touched.getKey();

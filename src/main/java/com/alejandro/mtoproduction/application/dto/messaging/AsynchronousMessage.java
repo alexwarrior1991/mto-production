@@ -15,12 +15,12 @@ import java.util.UUID;
  * para que el consumidor sepa quien hizo el cambio y bajo que peticion o mensaje. En el contrato solo
  * se anaden claves: renombrar o quitar una rompe al consumidor.</p>
  *
- * <p>Ejemplo, el sobre de {@code vehicle.updated} que escribe {@code AsynchronousMessageFactory} en el outbox y
- * sale con la clave {@code mto.production.vehicle.updated}:</p>
+ * <p>Ejemplo, el sobre de {@code daily-report.submitted} que escribe {@code AsynchronousMessageFactory} en el outbox y
+ * sale con la clave {@code mto.production.daily-report.submitted} (entero, en {@code docs/messaging/examples/}):</p>
  * <pre>{@code
- * {"operationId": "…", "referenceId": "vehicle-…", "origin": "mto-production", "eventType": "RESOURCES_VEHICLE_UPDATED",
- *  "data": {"entityName": "vehicle", "eventName": "updated", "values": {"code": "DR-02", "operationalStatus": "UNDER_REPAIR", …}, …},
- *  "actor": {"username": "recursos.gestor", "kind": "PERSON", …}, "correlationId": "…", …}
+ * {"operationId": "…", "referenceId": "daily-report-…", "origin": "mto-production", "eventType": "…",
+ *  "data": {"entityName": "daily-report", "eventName": "submitted", "values": {"code": "PR-000042", "status": "SUBMITTED", …}, …},
+ *  "actor": {"username": "produccion.encargado", "kind": "PERSON", …}, "correlationId": "…", …}
  * }</pre>
  *
  * @param actor         quien pidio la operacion, clasificado por este servicio; nunca nulo en lo que

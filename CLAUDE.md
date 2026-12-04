@@ -91,14 +91,19 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **Lo que cuenta en el avance es lo de un parte enviado o aprobado.** Un borrador ocupa (el elemento ya
   no se puede registrar en otro parte) pero no cuenta; rechazar un parte lo devuelve a borrador.
 - **El orden de las actividades avisa, no bloquea**: la línea se guarda y su respuesta trae `warning`.
-- **Un hito se publica una vez**: lo decide la fila de `progress_milestone` (`on conflict do nothing`), y no
+- **Un hito se publica una vez, y no se pierde**: quien envía un parte toma primero el turno de su paquete
+  (`ProgressQueryRepository.lockMilestones`, un bloqueo consultivo de transacción), para que dos envíos a la vez
+  se vean; después lo decide la fila de `progress_milestone` (`on conflict do nothing`), y no
   se retira.
 - **`StockClient` es la única puerta a `mto-stock`, y nunca se llama con una transacción abierta.** El
   material de un parte sale del almacén al enviarlo, después de confirmar el envío (`DailyReportController`
   → `MaterialUsageService.syncReport`): cada paso es su transacción corta y entre ellas va la llamada. La
   salida es idempotente por su línea (`mto-production:material-usage:<id>`) y su cuerpo no cambia entre
-  intentos (sin hora; el proyecto, guardado en la línea). Un almacén que no contesta (`FAILED`) o dice que
-  no (`REJECTED`) nunca falla el parte; lo que ya salió (`SYNCED`) no se quita ni se vuelve a pedir. Con
+  intentos (sin hora; el proyecto, guardado en la línea, y sin él no se pide: la línea espera `FAILED`). Un
+  almacén que no contesta (`FAILED`) o dice que no (`REJECTED`) nunca falla el parte, y la pasada del envío para
+  en la primera línea sin respuesta; lo que ya salió (`SYNCED`) no se vuelve a pedir, y ni eso ni lo que se
+  quedó sin respuesta se quita (`MaterialUsageServiceImpl.requireRemovable`, que también guarda el borrado del
+  parte). Con
   `app.stock.enabled=false` (los tests) el cliente es el `NoOpStockClient`.
 - **Quitar una línea de un parte es `production-write`**, no `production-delete`: su regla va antes que la
   del `DELETE` en la cadena.

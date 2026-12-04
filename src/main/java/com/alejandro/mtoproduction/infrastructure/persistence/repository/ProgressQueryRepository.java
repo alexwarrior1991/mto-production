@@ -181,6 +181,17 @@ public class ProgressQueryRepository {
      *
      * @return {@code true} si este es quien lo apunto, y por tanto quien lo publica
      */
+    /**
+     * El turno de quien mira si un paquete ha llegado a un hito, hasta el final de su transaccion. Sin el, dos
+     * partes enviados a la vez que completan entre los dos una actividad se ven uno a otro en borrador, ninguno
+     * cuenta el 100 % y el hito no se publica nunca.
+     */
+    public void lockMilestones(long executionPackageId) {
+        jdbc.sql("select pg_advisory_xact_lock(hashtextextended(:key, 0))")
+                .param("key", "mto-production:milestones:" + executionPackageId)
+                .query((row, index) -> 0).list();
+    }
+
     public boolean recordMilestone(String scope, long scopeId, UUID activityId, UUID reportId) {
         return jdbc.sql("""
                         insert into progress_milestone (scope, scope_id, activity_id, report_id)

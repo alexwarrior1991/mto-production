@@ -7,10 +7,10 @@ package com.alejandro.mtoproduction.application.dto.messaging;
  * RabbitMQ; el servicio de inbox trabaja solo con este record y no conoce el transporte. Si mañana
  * el mismo evento llega por otro canal, el inbox no cambia.</p>
  *
- * <p>Ejemplo, lo que {@code InboxMessageCommandFactory.from} saca de un {@code shift.started} de mto-maintenance:</p>
+ * <p>Ejemplo, lo que {@code InboxMessageCommandFactory.from} saca de un {@code team.updated} de mto-resources:</p>
  * <pre>{@code
- * new InboxMessageCommand(operationId, "mto-maintenance", "MAINTENANCE_SHIFT_STARTED", "shift", "…",
- *         "mto.maintenance.exchange", "mto.maintenance.shift.started", "mto.production.maintenance.queue",
+ * new InboxMessageCommand(operationId, "mto-resources", "RESOURCES_TEAM_UPDATED", "team", "…",
+ *         "mto.resources.exchange", "mto.resources.team.updated", "mto.production.resources.queue",
  *         sha256(payload), payload, 1842L)
  * }</pre>
  *

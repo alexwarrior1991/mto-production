@@ -28,6 +28,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -71,7 +72,8 @@ class WireRunServiceImpl implements WireRunService {
     public WireRunResponse patch(UUID id, MergePatch<WireRunUpdateRequest> patch) {
         PatchRules.requireClearable(patch, CLEARABLE);
         WireRunUpdateRequest values = patch.values();
-        WireRun run = run(id);
+        // Con su fila bloqueada, como quien registra metros sobre el: su longitud no baja de lo ya registrado.
+        WireRun run = repository.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException("Wire run", id));
         StaleVersionException.check("Wire run " + run.getCode(), run.getVersion(), values.version());
         if (values.code() != null) {
             String code = PatchRules.requireText(values.code(), "code").toUpperCase(Locale.ROOT);
@@ -86,6 +88,11 @@ class WireRunServiceImpl implements WireRunService {
         PatchRules.set(patch, "notes", normalize(values.notes()), run::setNotes);
         PatchRules.set(patch, "enabled", values.enabled(), run::setEnabled);
         requireConsistent(run);
+        BigDecimal recorded = entryRepository.maxRecordedOnWireRun(run.getId());
+        if (run.getLengthM() != null && recorded.compareTo(run.getLengthM()) > 0) {
+            throw new ProgressRuleException("Wire run %s has %s m recorded: its length cannot be %s m".formatted(run.getCode(),
+                    recorded.stripTrailingZeros().toPlainString(), run.getLengthM().stripTrailingZeros().toPlainString()));
+        }
         return toResponse(repository.saveAndFlush(run));
     }
 

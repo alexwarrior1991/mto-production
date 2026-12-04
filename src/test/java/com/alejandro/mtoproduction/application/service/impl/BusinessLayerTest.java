@@ -372,6 +372,25 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(22L, element(WorkElementType.SECTION_INSULATOR, insulator).getExecutionPackageId());
     }
 
+    /** Un seccionador de poste que llega antes que su perfil toma de el su via, su kp y su paquete cuando llega. */
+    @Test
+    void aDisconnectorThatArrivesBeforeItsPoleTakesItsTrackWhenThePoleArrives() {
+        long track = randomId();
+        long profileId = randomId();
+        long onPole = randomId();
+        handle(CONFIGURATION, event("disconnector", onPole, "updated", Map.of("id", onPole, "name", "S-20",
+                "profile", Map.of("id", profileId))), 1L);
+        assertNull(element(WorkElementType.DISCONNECTOR, onPole).getTrackId(), "Its pole has not arrived yet");
+
+        handle(CONFIGURATION, profile(profileId, "P-9", track, 31L, "1200", 7, Map.of()), 2L);
+
+        WorkElement pole = element(WorkElementType.DISCONNECTOR, onPole);
+        assertEquals(track, pole.getTrackId());
+        assertEquals(0, new BigDecimal("1200").compareTo(pole.getKp()));
+        assertEquals(7, pole.getOrderInTrack());
+        assertEquals(31L, pole.getExecutionPackageId());
+    }
+
     /** Borrar en el origen desactiva: deja de contar, pero la fila sigue, con lo que se haya registrado sobre ella. */
     @Test
     void aDeletedProfileIsDisabledAndALateEventDoesNotBringItBack() {
@@ -853,6 +872,11 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(ep, strip.executionPackageId());
 
         assertThrows(ProgressRuleException.class, () -> wireRuns.delete(run.id()), "It has progress on it");
+        WireRunResponse current = wireRuns.findById(run.id());
+        assertThrows(ProgressRuleException.class, () -> wireRuns.patch(run.id(), MergePatch.of(
+                new WireRunUpdateRequest(null, null, null, new BigDecimal("599"), null, null, current.version()))), "600 m are recorded on it");
+        assertEquals(0, new BigDecimal("600").compareTo(wireRuns.patch(run.id(), MergePatch.of(
+                new WireRunUpdateRequest(null, null, null, new BigDecimal("600"), null, null, current.version()))).lengthM()));
         wireRuns.delete(foreign.id());
     }
 
@@ -1029,6 +1053,26 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         }
         reports.submit(third);
         assertEquals(3, milestonesOf(ep).size());
+    }
+
+    /** Dos partes enviados a la vez que completan entre los dos una via: el hito sale, y una vez. */
+    @Test
+    void twoReportsSubmittedAtOnceThatFinishATrackBetweenThemReachTheMilestone() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID one = constructionTeam(ep);
+        UUID other = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 2);
+        UUID first = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, one, ep, null, null)).id();
+        UUID second = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, other, ep, null, null)).id();
+        add(first, "SETTING_OUT", profiles.get(0));
+        add(second, "SETTING_OUT", profiles.get(1));
+
+        List<Throwable> failures = runAtOnce(() -> reports.submit(first), () -> reports.submit(second));
+
+        assertTrue(failures.isEmpty(), failures.toString());
+        List<String> scopes = milestonesOf(ep).stream().map(event -> event.values().get("scope").toString()).sorted().toList();
+        assertEquals(List.of("PACKAGE", "TRACK"), scopes, "Each saw the other as a draft without the turn");
     }
 
     /** Lo previsto es lineal entre el inicio y el fin de la actividad en el paquete, y el panel dice como va. */
@@ -1274,6 +1318,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             long ep = randomId();
             UUID team = constructionTeam(ep);
             List<UUID> profiles = profilesWithFoundation(randomId(), ep, 1);
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
             actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
             DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null));
             add(report.id(), "SETTING_OUT", profiles.getFirst());
@@ -1308,16 +1354,86 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             assertNull(synced.stockError());
             assertNull(synced.stockErrorCode());
             assertEquals("mto-production:material-usage:" + line.id(), stock.outputs.getFirst().idempotencyKey());
-            assertNull(stock.outputs.getFirst().projectId(), "A package without a project in the warehouse goes out without one");
+            assertEquals(project, stock.outputs.getFirst().projectId());
 
             actAsSupervisor();
             reports.reject(report.id(), "Faltan los macizos");
             actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
             assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), line.id()), "Its material already left the warehouse");
             assertThrows(NotFoundException.class, () -> materials.delete(report.id(), spare.id()));
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            assertThrows(ReportRuleException.class, () -> reports.delete(report.id()), "Nor the report that carries it");
+            assertEquals(1, reports.findById(report.id()).materials().size());
         } finally {
             stock.reset(false);
         }
+    }
+
+    /**
+     * Toda salida de una linea lleva el mismo cuerpo: sin el proyecto del paquete en el almacen no se pide (una
+     * salida sin proyecto repetida despues con el seria otra peticion con la misma clave), y la linea espera. Un
+     * almacen que no contesta para la pasada en la primera linea, y una linea sin respuesta no se quita ni deja
+     * borrar su parte: su salida pudo llegar. La rechazada si se quita.
+     */
+    @Test
+    void aLineWaitsForItsProjectAndOneWithoutAnAnswerIsNotRemoved() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Solo acopio"));
+            MaterialUsageResponse first = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+            MaterialUsageResponse second = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            MaterialUsageResponse third = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            reports.submit(report.id());
+
+            materials.syncReport(report.id());
+            assertEquals(0, stock.attempts.get(), "Without its project nothing is asked");
+            MaterialUsageResponse waiting = materials.sync(report.id(), first.id());
+            assertEquals(MaterialSyncStatus.FAILED, waiting.stockStatus());
+            assertTrue(waiting.stockError().contains("EP-" + ep), waiting.stockError());
+
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
+            stock.down = true;
+            materials.syncReport(report.id());
+            assertEquals(1, stock.attempts.get(), "The pass stops at the first line the warehouse does not answer");
+
+            stock.down = false;
+            assertEquals(MaterialSyncStatus.SYNCED, materials.sync(report.id(), first.id()).stockStatus());
+            assertEquals(project, stock.outputs.getFirst().projectId());
+            stock.next = new StockRejectedException("Material retired", 422, "MAT-001", null);
+            assertEquals(MaterialSyncStatus.REJECTED, materials.sync(report.id(), second.id()).stockStatus());
+            stock.next = new StockUnavailableException("mto-stock is unavailable");
+            assertEquals(MaterialSyncStatus.FAILED, materials.sync(report.id(), third.id()).stockStatus());
+
+            actAsSupervisor();
+            reports.reject(report.id(), "Falta el avance");
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            materials.delete(report.id(), second.id());
+            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), third.id()), "It may have left: only its key says");
+            assertThrows(ReportRuleException.class, () -> reports.delete(report.id()));
+            assertEquals(2, reports.findById(report.id()).materials().size());
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /** Un borrador con material que aun no se pidio se borra entero, con sus lineas. */
+    @Test
+    void aDraftWithMaterialNotYetAskedForIsDeletedWithItsLines() {
+        stock.reset(false);
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null));
+        materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+
+        reports.delete(report.id());
+
+        assertThrows(NotFoundException.class, () -> reports.findById(report.id()));
+        assertTrue(materials.findByReport(report.id()).isEmpty());
     }
 
     /** Con el almacen apagado en el despliegue la linea se apunta sin su copia y se queda pendiente, tambien tras enviar. */
@@ -1458,10 +1574,15 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         final Map<String, UUID> projects = new java.util.concurrent.ConcurrentHashMap<>();
         volatile boolean enabled;
         volatile RuntimeException next;
+        /** Caido del todo: cada salida falla, y se cuentan las que se intentan. */
+        volatile boolean down;
+        final java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
 
         void reset(boolean on) {
             enabled = on;
             next = null;
+            down = false;
+            attempts.set(0);
             outputs.clear();
             projects.clear();
         }
@@ -1484,6 +1605,10 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         @Override
         public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
                            String idempotencyKey) {
+            attempts.incrementAndGet();
+            if (down) {
+                throw new StockUnavailableException("mto-stock is unavailable");
+            }
             RuntimeException failure = next;
             if (failure != null) {
                 next = null;

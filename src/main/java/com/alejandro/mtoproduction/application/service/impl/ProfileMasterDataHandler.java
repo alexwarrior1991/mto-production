@@ -109,6 +109,7 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
         }
 
         repository.propagateProfileToCantilevers(id, trackId.get(), executionPackageId, stationId, kp, orderInTrack);
+        repository.propagateProfileToDisconnectors(id, trackId.get(), kp, orderInTrack);
         if (executionPackageId != null) {
             repository.propagatePackageToTrack(trackId.get(), executionPackageId);
         }

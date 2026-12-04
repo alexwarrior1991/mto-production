@@ -1,7 +1,7 @@
 package com.alejandro.mtoproduction.application.dto.report;
 
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.Size;
 
 import java.util.List;
@@ -15,5 +15,5 @@ import java.util.List;
  * {"people": [{"personId": "c0000000-…03", "hours": 8}, {"personId": "c0000000-…10", "hours": 6.5}]}
  * }</pre>
  */
-public record ReportPeopleRequest(@NotNull @Size(max = 50) List<@Valid ReportPersonRequest> people) {
+public record ReportPeopleRequest(@NotEmpty @Size(max = 50) List<@Valid ReportPersonRequest> people) {
 }

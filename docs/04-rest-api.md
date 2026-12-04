@@ -31,7 +31,8 @@ se envía. `POST .../submit` pide entonces la salida de cada línea y devuelve e
 `SYNCED`, `FAILED` (el almacén no contestó) o `REJECTED` (dijo que no; `stockErrorCode` y `stockError` traen
 su código y su motivo, por ejemplo `STK-001` sin existencias). El envío nunca falla por su material.
 `POST .../materials/{lineId}/sync` vuelve a pedir la salida de una línea de un parte enviado o aprobado y
-responde siempre 200 con la línea. Una línea cuyo material ya salió no se quita (409 `RPT-001`).
+responde siempre 200 con la línea. Una línea cuyo material ya salió, o cuya salida se quedó sin respuesta, no se quita (409 `RPT-001`), ni se
+borra el borrador que la lleva.
 
 ## Rutas y permisos
 
@@ -59,7 +60,7 @@ Todos con la misma forma, la de `mto-resources` y `mto-maintenance`, que las dos
 | Código | Estado | Qué es |
 |---|---|---|
 | `RPT-001` | 409 | El estado del parte no admite el cambio, o ya hay uno de ese equipo, fecha y turno |
-| `PRG-001` | 409 | El elemento ya tiene hecha esa actividad, o los metros pasan de la longitud del cantón |
+| `PRG-001` | 409 | El elemento ya tiene hecha esa actividad, los metros pasan de la longitud del cantón, o la longitud de un cantón baja de lo ya registrado sobre él |
 | `SCP-403` | 403 | El parte es de un equipo fuera del ámbito de quien escribe |
 | `CON-001` | 409 | Versión vieja: otra persona guardó antes |
 | `VAL-001` | 400 | Petición no válida |
