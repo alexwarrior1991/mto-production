@@ -8,25 +8,28 @@ avance por actividad, por vía y por paquete de ejecución (EP), comparado con l
 
 La secuencia habitual de montaje de una catenaria, como catálogo de actividades editable:
 
-| # | Actividad | Se mide sobre | Unidad |
-|---|---|---|---|
-| 1 | Replanteo | perfil | ud |
-| 2 | Excavación de cimentación | perfil con cimentación | ud |
-| 3 | Hormigonado de macizo | perfil con cimentación | ud |
-| 4 | Macizo de anclaje | perfil con anclaje | ud |
-| 5 | Izado de poste | perfil | ud |
-| 6 | Pórtico | perfil con pórtico | ud |
-| 7 | Vestido de poste (herrajes, tirantes, compensación) | perfil | ud |
-| 8 | Montaje de ménsulas | ménsula | ud |
-| 9 | Tendido de feeder / retorno | cantón | m |
-| 10 | Tendido de sustentador | cantón | m |
-| 11 | Tendido de hilo de contacto | cantón | m |
-| 12 | Pendolado | cantón | m |
-| 13 | Regulación y atirantado | cantón | m |
-| 14 | Seccionadores | seccionador | ud |
-| 15 | Aisladores de sección y agujas | aislador | ud |
-| 16 | Puesta a tierra y señalización | perfil | ud |
-| 17 | Verificación final | cantón | m |
+| # | Actividad | Se mide sobre | Unidad | Instrucción |
+|---|---|---|---|---|
+| 1 | Replanteo | perfil | ud | PAC/IE/001 |
+| 2 | Excavación de cimentación | perfil con cimentación | ud | 002 |
+| 3 | Hormigonado de macizo | perfil con cimentación | ud | 003 |
+| 4 | Macizo de anclaje | perfil con macizo de anclaje | ud | 003 |
+| 5 | Izado de poste | perfil | ud | 004 |
+| 6 | Pórtico | perfil con pórtico | ud | 004 |
+| 7 | Vestido de poste (herrajes, tirantes) | perfil | ud | |
+| 8 | Construcción de ménsulas en taller | ménsula | ud | 007, 008 |
+| 9 | Montaje de ménsulas en el poste | ménsula | ud | 009 |
+| 10 | Equipos de compensación | perfil donde se ancla la catenaria | ud | 006 |
+| 11 | Tendido de feeder / retorno | cantón | m | 005 |
+| 12 | Tendido de sustentador | cantón | m | 010 |
+| 13 | Tendido de hilo de contacto | cantón | m | 010 |
+| 14 | Pendolado | cantón | m | 011 |
+| 15 | Repaso y puesta a punto de ménsulas | ménsula | ud | 036 |
+| 16 | Regulación y atirantado | cantón | m | 006, 014 |
+| 17 | Seccionadores | seccionador | ud | |
+| 18 | Aisladores de sección y agujas | aislador | ud | 016 |
+| 19 | Puesta a tierra y señalización | perfil | ud | 017 |
+| 20 | Repaso y puesta a punto de la catenaria | cantón | m | 037 |
 
 El orden es orientativo: registrar una actividad sin su anterior avisa, no bloquea.
 

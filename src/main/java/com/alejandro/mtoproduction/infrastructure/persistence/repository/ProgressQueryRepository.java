@@ -32,11 +32,16 @@ public class ProgressQueryRepository {
     /** Lo que cuenta: lo de un parte enviado o aprobado. */
     private static final String COUNTED = "report.status in ('SUBMITTED', 'APPROVED')";
 
+    /**
+     * A que elementos aplica una actividad. WITH_TENSIONING lo dicen los codigos de anclaje del perfil, con la
+     * misma regla que {@code WireRunPlanner.isCatenaryTermination}: uno que empiece por CP o FP, o un AnCW.
+     */
     private static final String APPLIES = """
             (activity.applicability = 'ALL'
              or (activity.applicability = 'WITH_FOUNDATION' and element.has_foundation)
              or (activity.applicability = 'WITH_ANCHORAGE' and element.has_anchorage)
-             or (activity.applicability = 'WITH_PORTAL' and element.has_portal))
+             or (activity.applicability = 'WITH_PORTAL' and element.has_portal)
+             or (activity.applicability = 'WITH_TENSIONING' and element.anchorage_codes ~* '(^|[,|])\\s*(cp|fp|an[0-9]*cw)'))
             """;
 
     private static final String PROGRESS = """

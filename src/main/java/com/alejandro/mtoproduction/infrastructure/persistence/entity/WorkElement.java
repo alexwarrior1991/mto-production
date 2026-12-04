@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.infrastructure.persistence.entity;
 
+import com.alejandro.mtoproduction.domain.model.WireRunPlanner;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -106,6 +107,7 @@ public class WorkElement {
             case WITH_FOUNDATION -> hasFoundation;
             case WITH_ANCHORAGE -> hasAnchorage;
             case WITH_PORTAL -> hasPortal;
+            case WITH_TENSIONING -> WireRunPlanner.isCatenaryTermination(anchorageCodes);
         };
     }
 }

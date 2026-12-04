@@ -14,6 +14,8 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V4__create_starting_data` | `work_element`, la vista `track_execution_package`, `production_team`, `work_activity` (con sus 17 filas) y `wire_run`, con las gemelas `_aud` de las dos últimas |
 | `V5__create_daily_reports_and_progress` | `daily_report` (y su secuencia de códigos), `daily_report_person`, `progress_entry`, `activity_target`, sus gemelas `_aud`, y `progress_milestone` |
 | `V6__create_material_usage` | `material_usage` y su gemela `_aud`: el material gastado en un parte y cómo fue su salida del almacén |
+| `V7__add_tensioning_applicability` | El valor `WITH_TENSIONING` de `work_applicability` |
+| `V8__align_activities_with_assembly_procedures` | Tres actividades (ménsulas en taller, equipos de compensación, repaso de ménsulas) y dos nombres, como las instrucciones de montaje |
 
 ## Tablas
 

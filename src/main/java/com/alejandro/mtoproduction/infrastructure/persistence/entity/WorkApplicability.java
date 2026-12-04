@@ -8,6 +8,9 @@ package com.alejandro.mtoproduction.infrastructure.persistence.entity;
 public enum WorkApplicability {
     ALL,
     WITH_FOUNDATION,
+    /** Con macizo de anclaje. */
     WITH_ANCHORAGE,
-    WITH_PORTAL
+    WITH_PORTAL,
+    /** Donde se ancla la catenaria (compensada o a punto fijo): lo dicen sus codigos de anclaje. */
+    WITH_TENSIONING
 }

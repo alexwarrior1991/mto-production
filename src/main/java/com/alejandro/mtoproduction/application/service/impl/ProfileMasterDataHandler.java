@@ -90,7 +90,10 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
         Long stationId = list(track.get("stationIds")).stream().map(EventValues::id).flatMap(Optional::stream).findFirst().orElse(null);
         BigDecimal kp = number(values.get("kp")).orElse(null);
         Integer orderInTrack = number(values.get("orderInTrack")).map(BigDecimal::intValue).orElse(null);
-        boolean hasAnchorage = values.get("anchorageFoundation") != null || !list(values.get("anchorages")).isEmpty();
+        // Lo que pide «Macizo de anclaje» es el macizo, no cualquier anclaje: un seccionamiento (IO) o un anclaje de
+        // retorno figuran entre los anclajes del perfil y no llevan macizo. Donde se ancla la catenaria lo dicen sus
+        // codigos (WITH_TENSIONING).
+        boolean hasAnchorage = values.get("anchorageFoundation") != null;
         // Una via desactivada no se construye: sus perfiles dejan de contar hasta que vuelva.
         boolean enabled = !deleted && bool(track.get("enabled")).orElse(true);
 

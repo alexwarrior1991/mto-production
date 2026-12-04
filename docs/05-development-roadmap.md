@@ -9,7 +9,7 @@
   Keycloak, Docker, compose y CI.
 - **Fase 1, datos de partida** (`V4`). `work_element` (perfiles, ménsulas, seccionadores, aisladores) y
   `production_team` con su dotación, alimentados por sus manejadores con la marca de secuencia dentro de la
-  sentencia; el catálogo `work_activity` sembrado con las 17 actividades y editable por su código; los
+  sentencia; el catálogo `work_activity` sembrado con sus actividades (17 entonces, 20 desde `V8`) y editable por su código; los
   cantones (`wire_run`) con su propuesta desde los anclajes de la vía. Lectura de elementos y equipos.
 - **Fase 2, partes y avance** (`V5`). El parte diario con su dotación copiada del equipo, sus líneas de
   avance (una actividad sobre varios elementos, o metros sobre un cantón) y sus estados; las reglas que
@@ -30,12 +30,14 @@
   con enlaces a `produccion/partes/{id}`, `produccion/vias/{trackId}` y `produccion`. Las dos aplicaciones
   enseñan la categoría «Producción» en el registro. `mto-configuration` y `mto-resources` anotan a este servicio
   entre sus consumidores.
+- **El catálogo y los cantones, contrastados con la documentación de diseño** (`mto-ocs-documentation`: las
+  instrucciones de montaje `PAC/IE/001`–`037` y el *System Description* del OCS). El catálogo gana las ménsulas
+  en taller, los equipos de compensación (solo donde se ancla la catenaria, `WITH_TENSIONING`) y el repaso de
+  ménsulas (`V7`, `V8`); «macizo de anclaje» aplica solo donde hay macizo; y la propuesta de cantones sabe qué
+  anclajes delimitan uno, que dos consecutivos se solapan y que ninguno pasa de 1.400 m.
 
 ## Siguiente
 
-- **Revisar el catálogo y la propuesta de cantones con la documentación de diseño de la catenaria** (OCS
-  preliminary design, procedimientos de montaje), cuando esté accesible: qué códigos de anclaje delimitan un
-  cantón y si falta o sobra alguna actividad.
 - **El e2e de Playwright** (`mto-frontend/e2e/`, que recorre las dos aplicaciones): republicar los perfiles de una
   vía, crear un equipo de construcción en Recursos, registrar un parte con avance y material, enviarlo y
   aprobarlo, y ver el avance en el panel y en la tira. Espera a que la imagen de este servicio esté publicada:

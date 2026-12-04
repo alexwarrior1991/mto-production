@@ -30,17 +30,47 @@ seccionador sin poste y un aislador solo saben su vía.
 El catálogo de `00-project-overview.md`. Cada una dice sobre qué se mide (`scope`), a qué elementos aplica
 (`applicability`), su orden y su peso en el avance total. Su `code` no cambia nunca.
 
+Está contrastado con las instrucciones de ejecución del montaje (`PAC/IE/001` a `037`, en el repositorio
+`mto-ocs-documentation`): replanteo (001), excavación (002), hormigonado (003), postes (004), feeder y retorno
+(005), equipos de compensación (006), ménsulas en taller (007 y 008), ménsulas en el poste (009), tendido de
+sustentador e hilo de contacto (010), péndolas (011), aisladores de sección (016), puestas a tierra (017),
+repaso de ménsulas (036) y repaso de la catenaria (037). Las instrucciones que son parte de otra (bulones de
+medición, conexiones, punto fijo, soldaduras, manguitos) o de otras instalaciones (calefacción de agujas,
+luminarias de túnel, centros de transformación) no tienen actividad propia.
+
+A qué perfiles aplica una actividad de perfil:
+
+| `applicability` | Aplica a | Cómo se sabe |
+|---|---|---|
+| `ALL` | todos | |
+| `WITH_FOUNDATION` | los que tienen cimentación (no los de túnel ni los fijados a un muro) | `foundation` del perfil |
+| `WITH_ANCHORAGE` | los que tienen **macizo de anclaje** | `anchorageFoundation` del perfil. Un seccionamiento (`IO`) o un anclaje de retorno figuran entre sus anclajes y no llevan macizo |
+| `WITH_PORTAL` | los que llevan pórtico | `portal` del perfil |
+| `WITH_TENSIONING` | donde **se ancla la catenaria**: equipo de compensación o punto fijo | sus códigos de anclaje: uno que empiece por `CP` o `FP`, o un `AnCW` (`WireRunPlanner.isCatenaryTermination`, y la misma regla en SQL) |
+
 ## Cantón (`wire_run`)
 
 El tramo de hilo entre dos anclajes de una vía: `code`, vía, kp inicial y final y longitud. Sobre él se
 miden en metros el tendido, el pendolado, la regulación y la verificación, con parciales. Sin longitud
 dicha vale la distancia entre sus dos kp; el hilo real la corrige. Su código es único en su vía.
 
-`GET /wire-runs/proposals?trackId=` propone los de una vía (`WireRunPlanner`): uno entre cada dos perfiles
-con anclaje consecutivos, en el orden físico de la vía, numerados `C-01`, `C-02`... Con `anchorageCode`
-solo cuentan los perfiles cuyos códigos de anclaje lo contienen (por ejemplo `AnMC`, para dejar fuera los
-anclajes de feeder). No guarda nada: se revisan y se dan de alta. La longitud de diseño de cada cantón no
-está en ningún servicio.
+`GET /wire-runs/proposals?trackId=` propone los de una vía (`WireRunPlanner`), siguiendo el diseño del OCS
+(*System Description*, 7.6.1 y 7.9) y lo que se ve en los perfiles reales:
+
+- **Delimitan un cantón los anclajes de sustentador e hilo de contacto**: compensados con contrapesos o con
+  Tensorex (`CP+AnMC`, `CP/TX-P`, `CP/Tunnel`...), a punto fijo (`FP+AnMC`, `FP/Tunnel`) o solo de hilo de
+  contacto (`An1CW`). Los de feeder y de retorno (`AnFW`, `AnRW`) y los seccionamientos (`IO`) no.
+- **Dos cantones consecutivos se solapan**: el que empieza se ancla unos vanos antes de donde se ancla el que
+  acaba. Los anclajes vienen así de dos en dos, a unos 150 m; a menos de 300 m son el mismo solape, y el cantón
+  va del primero de una pareja al segundo de la siguiente.
+- **Un cantón no pasa de 1.400 m** en vía general (700 m hasta el punto medio) ni de 1.000 m en túnel. El que
+  sale más largo se propone igual, con su `warning`: puede faltar un anclaje intermedio.
+- En una estación los anclajes se encadenan a menos distancia que un solape y no se sabe emparejarlos: esos
+  cantones se dan de alta a mano.
+
+Con `anchorageCode` cuentan, en vez de esos, los perfiles cuyos códigos de anclaje lo contienen (`AnFW`, para
+los tramos de feeder). No guarda nada: se revisan y se dan de alta. La longitud propuesta es la distancia
+entre los dos kp, que el hilo real corrige.
 
 ## Parte diario (`daily_report`)
 

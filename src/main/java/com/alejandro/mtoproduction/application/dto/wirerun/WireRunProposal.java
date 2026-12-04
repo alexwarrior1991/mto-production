@@ -14,6 +14,8 @@ public record WireRunProposal(
         BigDecimal lengthM,
         String startProfile,
         String endProfile,
-        boolean exists
+        boolean exists,
+        /** Lo que el diseno no admite tal cual (un canton mas largo que el maximo); nulo si nada. Se propone igual. */
+        String warning
 ) {
 }

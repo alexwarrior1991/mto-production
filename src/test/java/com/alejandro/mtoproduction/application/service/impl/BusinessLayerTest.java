@@ -521,6 +521,35 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     // El catalogo de actividades
     // ------------------------------------------------------------------------------------------------
 
+    /**
+     * Los equipos de compensacion aplican solo donde se ancla la catenaria (lo dicen los codigos de anclaje del
+     * perfil), y el macizo de anclaje, solo donde hay macizo: un seccionamiento o un anclaje de retorno no cuentan.
+     */
+    @Test
+    void theTensioningDevicesApplyOnlyWhereTheCatenaryIsAnchored() {
+        long ep = randomId();
+        long track = randomId();
+        long anchored = randomId();
+        long overlap = randomId();
+        handle(CONFIGURATION, profile(anchored, "A-1", track, ep, "1000", 1, Map.of("anchorages", List.of(Map.of("id", 1, "code", "CP+AnMC")),
+                "anchorageFoundation", Map.of("id", 7, "code", "AnMC"))), null);
+        handle(CONFIGURATION, profile(overlap, "P-2", track, ep, "1060", 2, Map.of("anchorages", List.of(Map.of("id", 2, "code", "IO"),
+                Map.of("id", 3, "code", "AnRW")))), null);
+
+        ProgressSummaryResponse summary = progress.summary(ep);
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "TENSIONING_DEVICES").total()), "Only the profile with CP+AnMC");
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "ANCHOR_FOUNDATION").total()), "Only the one with an anchor foundation");
+        assertTrue(element(WorkElementType.PROFILE, anchored).admits(WorkApplicability.WITH_TENSIONING));
+        assertFalse(element(WorkElementType.PROFILE, overlap).admits(WorkApplicability.WITH_TENSIONING));
+        assertFalse(element(WorkElementType.PROFILE, overlap).admits(WorkApplicability.WITH_ANCHORAGE));
+
+        UUID team = constructionTeam(ep);
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null));
+        assertEquals(1, add(report.id(), "TENSIONING_DEVICES", element(WorkElementType.PROFILE, anchored).getId()).size());
+        assertThrows(ValidationException.class, () -> add(report.id(), "TENSIONING_DEVICES", element(WorkElementType.PROFILE, overlap).getId()),
+                "A profile where the catenary is not anchored has no tensioning device");
+    }
+
     @Test
     void theCatalogueIsSeededInTheOrderOfTheWorks() {
         List<ActivityResponse> catalogue = activities.findAll();
@@ -528,8 +557,15 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         List<String> codes = catalogue.stream().map(ActivityResponse::code).toList();
         assertTrue(codes.containsAll(List.of("SETTING_OUT", "FOUNDATION_EXCAVATION", "FOUNDATION_CONCRETE", "ANCHOR_FOUNDATION",
                 "POLE_ERECTION", "PORTAL", "POLE_DRESSING", "CANTILEVER_ASSEMBLY", "FEEDER_STRINGING", "MESSENGER_STRINGING",
-                "CONTACT_WIRE_STRINGING", "DROPPERS", "ADJUSTMENT", "DISCONNECTORS", "SECTION_INSULATORS", "EARTHING", "FINAL_CHECK")));
-        assertEquals(17, catalogue.size());
+                "CONTACT_WIRE_STRINGING", "DROPPERS", "ADJUSTMENT", "DISCONNECTORS", "SECTION_INSULATORS", "EARTHING", "FINAL_CHECK",
+                "CANTILEVER_PREASSEMBLY", "TENSIONING_DEVICES", "CANTILEVER_ADJUSTMENT")));
+        assertEquals(20, catalogue.size());
+        // Como las instrucciones de montaje: la mensula se construye en taller, se monta y, con la catenaria ya
+        // pendolada, se repasa; los equipos de compensacion van antes de tender.
+        assertTrue(codes.indexOf("CANTILEVER_PREASSEMBLY") < codes.indexOf("CANTILEVER_ASSEMBLY"));
+        assertTrue(codes.indexOf("TENSIONING_DEVICES") < codes.indexOf("MESSENGER_STRINGING"));
+        assertTrue(codes.indexOf("DROPPERS") < codes.indexOf("CANTILEVER_ADJUSTMENT"));
+        assertEquals(WorkApplicability.WITH_TENSIONING, activities.findByCode("TENSIONING_DEVICES").applicability());
 
         ActivityResponse concrete = activities.findByCode("foundation_concrete");
         assertEquals(WorkScope.PROFILE, concrete.scope());
@@ -627,9 +663,11 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         handle(CONFIGURATION, profile(randomId(), "F-3", track, 9L, "1400", 3, feeder), 3L);
         handle(CONFIGURATION, profile(randomId(), "A-4", track, 9L, "2200", 4, mid), 4L);
 
-        List<WireRunProposal> every = wireRuns.propose(track, null);
-        assertEquals(List.of("A-1", "F-3"), every.stream().map(WireRunProposal::startProfile).toList());
-        assertEquals(0, new BigDecimal("400").compareTo(every.getFirst().lengthM()));
+        // Sin codigo, los anclajes de la catenaria: el de feeder no delimita un canton.
+        List<WireRunProposal> catenary = wireRuns.propose(track, null);
+        assertEquals(List.of("A-1 > A-4"), catenary.stream().map(run -> run.startProfile() + " > " + run.endProfile()).toList());
+        assertNull(catenary.getFirst().warning());
+        assertTrue(wireRuns.propose(track, "AnFW").isEmpty(), "One feeder anchorage alone gives no run");
 
         List<WireRunProposal> tension = wireRuns.propose(track, "anmc");
         assertEquals(1, tension.size(), "Only the anchorages of the messenger and the contact wire");

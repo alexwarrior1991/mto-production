@@ -119,9 +119,10 @@ class WireRunServiceImpl implements WireRunService {
     public List<WireRunProposal> propose(Long trackId, String anchorageCode) {
         String wanted = anchorageCode == null || anchorageCode.isBlank() ? null : anchorageCode.trim().toLowerCase(Locale.ROOT);
         List<WireRunPlanner.AnchorPoint> anchors = elementRepository.findEnabledOfTrack(trackId, WorkElementType.PROFILE).stream()
-                .filter(profile -> profile.isHasAnchorage())
-                .filter(profile -> wanted == null || (profile.getAnchorageCodes() != null
-                        && profile.getAnchorageCodes().toLowerCase(Locale.ROOT).contains(wanted)))
+                // Sin codigo, los anclajes de sustentador e hilo de contacto, que son los que delimitan un canton; con
+                // el, los perfiles que lo llevan (AnFW, por ejemplo, para los tramos de feeder).
+                .filter(profile -> wanted == null ? WireRunPlanner.isCatenaryTermination(profile.getAnchorageCodes())
+                        : profile.getAnchorageCodes() != null && profile.getAnchorageCodes().toLowerCase(Locale.ROOT).contains(wanted))
                 .map(profile -> new WireRunPlanner.AnchorPoint(profile.getCode(), profile.getKp()))
                 .toList();
         List<WireRun> existing = repository.findByTrackIdOrderByStartKpAscIdAsc(trackId);
@@ -129,7 +130,7 @@ class WireRunServiceImpl implements WireRunService {
                 .map(planned -> new WireRunProposal(planned.code(), trackId, planned.startKp(), planned.endKp(), planned.lengthM(),
                         planned.startProfile(), planned.endProfile(),
                         existing.stream().anyMatch(run -> run.getStartKp().compareTo(planned.startKp()) == 0
-                                && run.getEndKp().compareTo(planned.endKp()) == 0)))
+                                && run.getEndKp().compareTo(planned.endKp()) == 0), planned.warning()))
                 .toList();
     }
 

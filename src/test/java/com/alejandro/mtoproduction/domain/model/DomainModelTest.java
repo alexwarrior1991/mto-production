@@ -28,6 +28,45 @@ class DomainModelTest {
         assertEquals(0, new BigDecimal("69325").compareTo(runs.get(1).startKp()));
     }
 
+    /**
+     * El patron real de una via general (EP4, TRACK 1): los anclajes vienen de dos en dos, a unos 150 m, porque
+     * dos cantones consecutivos se solapan. El canton va del primero de una pareja al segundo de la siguiente.
+     */
+    @Test
+    void consecutiveWireRunsOverlapSoARunGoesFromTheFirstAnchorOfAPairToTheSecondOfTheNext() {
+        List<PlannedRun> runs = WireRunPlanner.plan(List.of(anchor("31-1.13", "31700.65"), anchor("31-1.16", "31850.65"),
+                anchor("32-1.12", "32514.65"), anchor("32-1.15", "32662.65"), anchor("33-1.13", "33662.15"), anchor("33-1.15", "33780.75")));
+
+        assertEquals(List.of("31-1.13 > 32-1.15", "32-1.12 > 33-1.15"), runs.stream().map(run -> run.startProfile() + " > " + run.endProfile()).toList());
+        assertEquals(0, new BigDecimal("962").compareTo(runs.get(0).lengthM()));
+        assertEquals(0, new BigDecimal("1266.1").compareTo(runs.get(1).lengthM()));
+        assertNull(runs.get(0).warning());
+    }
+
+    /** Un canton de mas de 1.400 m se propone igual, con su aviso; y varios anclajes a menos de un solape son un solo canton. */
+    @Test
+    void aRunOverTheDesignMaximumIsProposedWithAWarningAndAShortTrackIsOneRun() {
+        PlannedRun tooLong = WireRunPlanner.plan(List.of(anchor("A", "0"), anchor("B", "1500"))).getFirst();
+        assertTrue(tooLong.warning().contains("1.400 m"));
+
+        List<PlannedRun> siding = WireRunPlanner.plan(List.of(anchor("A", "100"), anchor("B", "180"), anchor("C", "350")));
+        assertEquals(1, siding.size());
+        assertEquals("A", siding.getFirst().startProfile());
+        assertEquals("C", siding.getFirst().endProfile());
+    }
+
+    /** Delimitan un canton los anclajes de sustentador e hilo de contacto; los de feeder, los de retorno y los seccionamientos, no. */
+    @Test
+    void onlyTheAnchoragesOfTheCatenaryDelimitAWireRun() {
+        for (String code : List.of("CP+AnMC", "FP+AnMC", "CP/TX-P/1100", "CP/Tunnel", "FP/Tunnel", "An1CW", "An2CW", "IO,CP+AnMC", "fp+anmc|AnRW")) {
+            assertTrue(WireRunPlanner.isCatenaryTermination(code), code);
+        }
+        for (String code : List.of("IO", "AnRW", "AnRW2", "AnFW", "AnRW/Tunnel", "IO,AnRW", "")) {
+            assertTrue(!WireRunPlanner.isCatenaryTermination(code), code);
+        }
+        assertTrue(!WireRunPlanner.isCatenaryTermination(null));
+    }
+
     /** Una via que se recorre al reves del kp: el canton sigue yendo del kp menor al mayor. */
     @Test
     void aWireRunGoesFromTheLowerKpToTheHigherWhateverTheOrderOfTheTrack() {

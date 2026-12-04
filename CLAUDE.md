@@ -71,6 +71,14 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   el ámbito.
 - **El paquete de una vía lo dicen sus perfiles** (la vista `track_execution_package`): un cantón, un
   seccionador y un aislador no lo traen. El perfil lo propaga a los seccionadores y aisladores de su vía.
+- **A qué perfiles aplica una actividad se decide en dos sitios que dicen lo mismo**: `WorkElement.admits`
+  (al registrar) y `APPLIES` de `ProgressQueryRepository` (al contar). `WITH_ANCHORAGE` es «con macizo de
+  anclaje» (`anchorageFoundation`), no cualquier anclaje; `WITH_TENSIONING`, «donde se ancla la catenaria», lo
+  dicen los códigos de anclaje (`WireRunPlanner.isCatenaryTermination` y su expresión regular en SQL). Una
+  aplicabilidad nueva va a los dos, y a `docs/02-domain-model.md`.
+- **La propuesta de cantones sigue el diseño del OCS** (`WireRunPlanner`): delimitan un cantón los anclajes de
+  sustentador e hilo de contacto, dos consecutivos se solapan (los anclajes van de dos en dos, a menos de
+  300 m) y ninguno pasa de 1.400 m (se propone con su `warning`). Es una propuesta: nunca guarda nada.
 - **El `code`, el `scope` y la `applicability` de una actividad no cambian nunca** (`updatable = false`): lo
   ya registrado se mide con ellos. Por la API solo cambian su nombre, su orden, su peso y si está activa.
 - **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
