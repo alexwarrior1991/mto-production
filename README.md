@@ -1,0 +1,60 @@
+# mto-production
+
+Control de producción de la obra de catenaria del dominio MTO: **cómo va la obra**. Los equipos de
+construcción registran cada día lo que han hecho (cimentaciones, postes, vestido, ménsulas, tendido,
+pendolado, regulación...) y el servicio da el avance por actividad, vía y paquete de ejecución, comparado
+con lo previsto.
+
+API **Spring Boot 4.1 / Java 25**. La documentación va numerada en [`docs/`](docs/README.md);
+[`keycloak/README.md`](keycloak/README.md) explica el lado del realm.
+
+## Cómo encaja
+
+| Qué | De quién | Cómo llega |
+|---|---|---|
+| Qué hay que construir (perfiles, ménsulas, seccionadores, aisladores) | `mto-configuration` | Eventos de datos maestros, a una foto propia |
+| Quién construye (equipos de construcción) | `mto-resources` | Eventos de equipo, a una foto propia |
+| El material que se gasta | `mto-stock` | Salida idempotente por su API (fase 4) |
+| Los avisos | `mto-notification` | Lee los eventos que este servicio publica (fase 5) |
+| Las pantallas | `mto-frontend` y `mto-backoffice` | Por `mto-gateway`, prefijo `/api/production` (fase 3) |
+
+El estado de cada fase está en [`docs/05-development-roadmap.md`](docs/05-development-roadmap.md).
+
+## Comandos
+
+```bash
+./mvnw compile
+./mvnw test                                   # Docker para Testcontainers, o TEST_DATABASE_* hacia un PostgreSQL
+./mvnw test -Dtest=MessagingLayerTest         # una clase
+./mvnw spring-boot:run                        # perfil dev: puerto 8091, Swagger abierto
+```
+
+Sin Docker, los tests con base de datos usan un PostgreSQL a mano:
+
+```bash
+TEST_DATABASE_URL=jdbc:postgresql://localhost:5432/mto_production_test \
+TEST_DATABASE_USERNAME=... TEST_DATABASE_PASSWORD=... ./mvnw test
+```
+
+## Entorno local
+
+La infraestructura (PostgreSQL, RabbitMQ, Keycloak, el colector de trazas) la levanta `mto-platform`:
+
+```bash
+cd ../mto-platform && docker compose --profile all up -d && ./keycloak/apply-partials.sh
+```
+
+`compose.yaml` aquí trae **solo la aplicación**, para correr una imagen construida en local contra esa
+infraestructura (`cp .env.example .env`, y `docker compose up -d --build`).
+
+- Puerto **8091** en `dev`; el contenedor escucha en 8080.
+- Swagger UI: `http://localhost:8091/swagger-ui.html` (`dev`); OpenAPI: `/v3/api-docs`.
+- Perfiles `dev` (por defecto), `test`, `prod`.
+- Usuarios de desarrollo (contraseña `local`): `produccion.lector`, `produccion.encargado`,
+  `produccion.responsable`.
+
+## Carga inicial
+
+Tras desplegarlo por primera vez, lo que ya existía en los productores se trae republicándolo allí: los
+perfiles, seccionadores y aisladores en `mto-configuration` (Trabajos > Republicar) y los equipos en
+`mto-resources` (`POST /actuator/republish`).

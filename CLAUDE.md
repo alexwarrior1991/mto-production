@@ -1,0 +1,97 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Proyecto
+
+`mto-production`: control de producción de la obra de catenaria del dominio `MTO`. Una API
+**Spring Boot 4.1 / Java 25** en la que los equipos de construcción registran cada día lo que han hecho (el
+parte diario) y que da el avance por actividad, vía y paquete de ejecución (EP) frente a lo previsto.
+`README.md` es la referencia operativa; `docs/` va numerado y en orden de lectura
+(`05-development-roadmap.md` dice qué fase está hecha); `keycloak/README.md`, el lado del realm.
+
+⚠️ `mto-configuration`, `mto-resources`, `mto-stock`, `mto-notification`, `mto-gateway`, `mto-frontend` y
+`mto-backoffice` son **repos hermanos independientes**. **Qué hay que construir** es de `mto-configuration`
+y **quién construye**, de `mto-resources`: llegan por evento y aquí solo se guarda una foto. Nada de ellos
+se remodela aquí, y este servicio nunca escribe en ellos.
+
+⚠️ La infraestructura local (PostgreSQL, RabbitMQ, Keycloak, el colector de trazas) la levanta
+`mto-platform`. `compose.yaml` aquí trae **solo la aplicación**.
+
+Documentación en castellano, código en inglés, comentarios en castellano, commits en castellano.
+
+## Comandos
+
+```bash
+./mvnw compile
+./mvnw test                                   # Docker para Testcontainers, o TEST_DATABASE_* hacia un PostgreSQL
+./mvnw test -Dtest=MessagingLayerTest
+./mvnw spring-boot:run                        # perfil dev: puerto 8091, Swagger abierto
+```
+
+Entorno local: `cd ../mto-platform && docker compose --profile all up -d && ./keycloak/apply-partials.sh`.
+Perfiles `dev` (por defecto), `test`, `prod`. Puerto **8091** (`dev`); el contenedor escucha en 8080.
+Detrás del gateway el prefijo es `/api/production`. Hilos virtuales activos
+(`SPRING_THREADS_VIRTUAL_ENABLED`); los `@Scheduled` corren en un pool de 4 (`SchedulingConfiguration`),
+con hilos virtuales o sin ellos, porque el planificador de Boot corre todos los `fixedDelay` en un solo
+hilo; `outbox-dispatch` sigue siendo un hilo. Flyway al arrancar, Hibernate `ddl-auto: validate`: todo
+cambio de esquema es una migración nueva, y una que cambia una tabla auditada cambia su gemela `_aud`.
+
+## Arquitectura
+
+Tres capas bajo `com.alejandro.mtoproduction`, el mismo reparto que `mto-resources`:
+
+- `domain/model` — reglas sin framework; devuelven el motivo en vez de lanzar.
+- `application` — `dto` (un paquete por recurso), `service` + `service/impl` (impls package-private),
+  `mapper` (MapStruct, entidad → respuesta), `exception`.
+- `infrastructure` — `persistence` (entidades, repositorios, Envers), `web` (controladores, merge-patch,
+  el manejador de errores; `ProductionApiPaths`, las rutas en un solo sitio), `messaging/rabbitmq`
+  (`MasterDataEventConsumer`, `ResourcesEventConsumer`), `messaging/outbox` (copia del de
+  `mto-configuration`, la misma que llevan los hermanos).
+- `configuration` — seguridad, `rabbitmq`, `messaging` (firma), `outbox`, `inbox`, `scheduling`, auditoría
+  JPA, OpenAPI, `Clock`.
+
+Las piezas comunes están copiadas de `mto-resources` con sus tests (`docs/01-architecture.md` dice cuáles):
+un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las operaciones de fondo.
+
+### Reglas que no se rompen
+
+- **`mto-configuration` manda en qué existe; `mto-production`, en qué está hecho.** Lo que hay que
+  construir (`work_element`) es una foto que solo escriben los manejadores de datos maestros, con SQL
+  nativo y la marca de `sequenceNumber` dentro del `WHERE`; nunca leer y luego escribir, nunca por la API.
+  Un `DELETED` desactiva; lo ya registrado sobre el elemento no se borra.
+- **La clave de un elemento es `(type, source_entity_id)`**, no el id solo: en `mto-configuration` el id se
+  repite entre perfil, ménsula, seccionador y aislador.
+- **Las ménsulas se siguen por su propio evento**: una ménsula cambiada no vuelve a publicar su perfil. El
+  evento del perfil da de alta las que lista, que es lo que trae el republicado.
+- **Solo los equipos `CONSTRUCTION`** de `mto-resources` se guardan; los de mantenimiento se ignoran.
+- **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
+- **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
+  (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
+  por equipo, fecha y turno.
+- **Supervisar no sustituye a escribir**: lo que es de quien supervisa pide `production-supervise` **y**
+  `production-write` (`SUPERVISE_AND_WRITE` en `SecurityConfiguration`). Ningún permiso implica otro, y
+  cualquier escritura sin regla bajo la API se deniega.
+- **`DomainEventPublisher.publish` es la única puerta de los eventos propios, y se llama dentro de la
+  transacción de negocio**. Las claves de un evento solo se añaden; uno nuevo cambia su ejemplo en
+  `docs/messaging/examples/` en el mismo commit.
+- **Las colas de un servicio son de quien las consume**: aquí se declaran las dos propias y solo el
+  exchange `mto.production.exchange`.
+
+### Seguridad
+
+Resource server del realm `mto`, audiencia `mto-production-api`. Roles de cliente `production-read`,
+`production-write`, `production-supervise`, `production-delete`, `ops-metrics`, `ops-write`; los de realm,
+solo como `ROLE_REALM_*`. Un rol nuevo va a `SecurityRoles` **y** a
+`keycloak/mto-production-partial-import.json`.
+
+### Tests
+
+Una clase por capa; se añaden métodos, no clases: `MtoProductionApplicationTests` (el contexto entero con
+Tomcat contra un PostgreSQL real, los hilos virtuales y que un `@Scheduled` bloqueado no para a los demás),
+`ApiAuthorizationRulesTest` (controladores sonda en las rutas reales), `SecurityLayerTest`,
+`MessagingLayerTest` (los dos consumidores, la topología y los ejemplos de los productores copiados en
+`src/test/resources/contracts/`), `JpaEntityModelTest` (qué se audita) y los tests propios del outbox bajo
+`infrastructure/messaging/outbox`. `support/PostgreSQLTestContainer` levanta `postgres:17-alpine` o usa
+`TEST_DATABASE_URL`/`TEST_DATABASE_USERNAME`/`TEST_DATABASE_PASSWORD`; sin ninguna de las dos cosas el
+test se omite.
