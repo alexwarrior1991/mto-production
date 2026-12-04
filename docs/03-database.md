@@ -12,6 +12,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V2__create_audit_revision` | La revisión de Envers (`audit_revision`), con origen, usuario y correlación |
 | `V3__create_outbox_message_table` | El outbox de los eventos propios |
 | `V4__create_starting_data` | `work_element`, la vista `track_execution_package`, `production_team`, `work_activity` (con sus 17 filas) y `wire_run`, con las gemelas `_aud` de las dos últimas |
+| `V5__create_daily_reports_and_progress` | `daily_report` (y su secuencia de códigos), `daily_report_person`, `progress_entry`, `activity_target`, sus gemelas `_aud`, y `progress_milestone` |
 
 ## Tablas
 
@@ -21,8 +22,23 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `production_team` | Un equipo de construcción de `mto-resources`, con su mismo id. Sus personas en `jsonb`, sus paquetes en `bigint[]` y `usernames` (índice GIN) para el ámbito | El manejador de sus eventos, SQL nativo con su marca | no |
 | `work_activity` | El catálogo de actividades. `code` único e inmutable | La API (`PATCH` por código) | sí |
 | `wire_run` | Un cantón. Único `(track_id, code)`; `end_kp >= start_kp`, `length_m > 0` | La API | sí |
+| `daily_report` | Un parte: equipo, fecha, turno, paquete, estado. Único `(team_id, report_date, shift)`; código `PR-000001` de `daily_report_code_seq` | La API | sí |
+| `daily_report_person` | Quién trabajó y cuántas horas, copiado del equipo. Único `(report_id, person_id)` | La API | sí |
+| `progress_entry` | Una línea: actividad + elemento **o** cantón + cantidad. `CHECK` de que es uno de los dos | La API | sí |
+| `activity_target` | Inicio y fin previstos de una actividad en un paquete. Único `(execution_package_id, activity_id)` | La API | sí |
+| `progress_milestone` | Un hito alcanzado. Su clave `(scope, scope_id, activity_id)` es lo que hace que se publique una vez | SQL nativo, `on conflict do nothing` | no |
 
-Enumerados de PostgreSQL: `work_element_type`, `work_scope`, `work_applicability`.
+Enumerados de PostgreSQL: `work_element_type`, `work_scope`, `work_applicability`, `daily_report_status`,
+`work_shift`.
+
+Lo que decide la base sobre el avance:
+
+- `uq_progress_entry_activity_element`, único parcial `(activity_id, element_id) where element_id is not
+  null`: un elemento se hace una vez por actividad. Dos equipos que registran el mismo poste a la vez chocan
+  aquí.
+- Los metros sobre un cantón se suman con la fila del cantón bloqueada (`findByIdForUpdate`), con el índice
+  `(activity_id, wire_run_id)`.
+- Toda escritura sobre un parte empieza por su fila bloqueada.
 
 Índices de `work_element`: `(track_id, type, order_in_track, kp, id)` para la tira de una vía,
 `(execution_package_id, type) where enabled` para el avance por paquete y `(parent_source_id)` para lo que

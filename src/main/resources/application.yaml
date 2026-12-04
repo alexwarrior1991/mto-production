@@ -39,6 +39,9 @@ spring:
   # Historial de cambios (Hibernate Envers), como en mto-maintenance.
   jpa:
     properties:
+      # Las asociaciones perezosas se cargan por lotes: un parte pinta la actividad y el elemento de cada
+      # linea, y sin esto era una sentencia por linea.
+      hibernate.default_batch_fetch_size: 100
       org.hibernate.envers:
         audit_table_suffix: _aud
         revision_field_name: rev

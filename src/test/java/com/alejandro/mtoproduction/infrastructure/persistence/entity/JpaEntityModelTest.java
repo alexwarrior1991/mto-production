@@ -3,6 +3,7 @@ package com.alejandro.mtoproduction.infrastructure.persistence.entity;
 import com.alejandro.mtoproduction.infrastructure.messaging.outbox.OutboxMessage;
 import org.hibernate.annotations.Immutable;
 import org.hibernate.envers.Audited;
+import org.hibernate.envers.RelationTargetAuditMode;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -21,7 +22,8 @@ class JpaEntityModelTest {
 
     @Test
     void theEntitiesWrittenThroughTheApiAreAudited() {
-        for (Class<?> type : List.of(WorkActivity.class, WireRun.class)) {
+        for (Class<?> type : List.of(WorkActivity.class, WireRun.class, DailyReport.class, DailyReportPerson.class, ProgressEntry.class,
+                ActivityTarget.class)) {
             assertTrue(type.isAnnotationPresent(Audited.class), type.getSimpleName());
         }
     }
@@ -37,6 +39,21 @@ class JpaEntityModelTest {
             assertTrue(type.isAnnotationPresent(Immutable.class), type.getSimpleName());
             assertEquals(Object.class, type.getSuperclass(), type.getSimpleName() + " is not an AuditableEntity");
         }
+    }
+
+    /**
+     * El equipo de un parte y la actividad, el elemento y el canton de una linea se leen tal como son ahora:
+     * las fotos de otros servicios no tienen revisiones, y Envers las buscaria en una gemela que no existe.
+     */
+    @Test
+    void whatAReportAndItsLinesPointToIsReadAsItIsNow() throws NoSuchFieldException {
+        assertEquals(RelationTargetAuditMode.NOT_AUDITED, DailyReport.class.getDeclaredField("team").getAnnotation(Audited.class).targetAuditMode());
+        for (String relation : List.of("activity", "element", "wireRun")) {
+            assertEquals(RelationTargetAuditMode.NOT_AUDITED,
+                    ProgressEntry.class.getDeclaredField(relation).getAnnotation(Audited.class).targetAuditMode(), relation);
+        }
+        assertEquals(RelationTargetAuditMode.NOT_AUDITED,
+                ActivityTarget.class.getDeclaredField("activity").getAnnotation(Audited.class).targetAuditMode());
     }
 
     @Test

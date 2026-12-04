@@ -8,6 +8,32 @@ import com.alejandro.mtoproduction.application.dto.messaging.IncomingEvent;
 import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventContext;
 import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventMessage;
 import com.alejandro.mtoproduction.application.dto.messaging.MasterDataChangedMessage;
+import com.alejandro.mtoproduction.application.dto.progress.ActivityProgressResponse;
+import com.alejandro.mtoproduction.application.dto.progress.ProgressSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TeamPerformanceResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TrackProgressResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TrackProgressSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportRequest;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportResponse;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.report.ProgressEntriesRequest;
+import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
+import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
+import com.alejandro.mtoproduction.application.dto.report.ReportPersonRequest;
+import com.alejandro.mtoproduction.application.dto.target.TargetRequest;
+import com.alejandro.mtoproduction.application.dto.target.TargetResponse;
+import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
+import com.alejandro.mtoproduction.application.exception.ReportRuleException;
+import com.alejandro.mtoproduction.application.exception.ScopeDeniedException;
+import com.alejandro.mtoproduction.application.service.DailyReportService;
+import com.alejandro.mtoproduction.application.service.ProgressService;
+import com.alejandro.mtoproduction.application.service.TargetService;
+import com.alejandro.mtoproduction.configuration.security.SecurityRoles;
+import com.alejandro.mtoproduction.domain.model.PlannedProgress;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.ReportPersonRole;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkShift;
 import com.alejandro.mtoproduction.application.dto.team.TeamResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
@@ -39,6 +65,10 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -48,6 +78,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -56,6 +87,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -75,6 +107,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @ActiveProfiles("test")
 @SpringBootTest
+@SuppressWarnings("unchecked")
 class BusinessLayerTest extends PostgreSQLTestContainer {
 
     private static final String CONFIGURATION = "mto-configuration";
@@ -110,6 +143,14 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     private ActivityService activities;
     @Autowired
     private WireRunService wireRuns;
+    @Autowired
+    private DailyReportService reports;
+    @Autowired
+    private ProgressService progress;
+    @Autowired
+    private TargetService targets;
+    @Autowired
+    private RecordingEventPublisher events;
 
     // ------------------------------------------------------------------------------------------------
     // Lo que hay que construir: los datos maestros de mto-configuration
@@ -586,6 +627,468 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     }
 
     // ------------------------------------------------------------------------------------------------
+    // Los partes diarios y el avance
+    // ------------------------------------------------------------------------------------------------
+
+    /** El dia entero de un equipo: nace el parte con su dotacion, se registra, se envia, cuenta, y se aprueba. */
+    @Test
+    void aDailyReportIsBornWithTheCrewRecordsProgressAndCountsOnceSubmitted() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 4);
+
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, " Macizos del tramo 1 ", null));
+
+        assertTrue(report.code().matches("PR-\\d{6}"));
+        assertEquals(DailyReportStatus.DRAFT, report.status());
+        assertEquals("Macizos del tramo 1", report.notes());
+        assertEquals(5, report.people().size(), "The leader and the four linemen of the team");
+        assertEquals(ReportPersonRole.LEADER, report.people().getFirst().role());
+        assertEquals(0, new BigDecimal("40").compareTo(report.personHours()), "Eight hours each");
+
+        List<ProgressEntryResponse> recorded = reports.addEntries(report.id(),
+                new ProgressEntriesRequest("foundation_concrete", profiles.subList(0, 2), null, null, "Hormigon HA-25"));
+
+        assertEquals(2, recorded.size());
+        assertEquals("FOUNDATION_CONCRETE", recorded.getFirst().activityCode());
+        assertEquals(WorkUnit.UNIT, recorded.getFirst().unit());
+        assertEquals(0, BigDecimal.ONE.compareTo(recorded.getFirst().quantity()));
+        assertNotNull(recorded.getFirst().warning(), "The excavation is not recorded: a warning, not a refusal");
+        assertTrue(recorded.getFirst().warning().contains("Excavaci"));
+
+        // En borrador esta registrado, pero todavia no cuenta.
+        ActivityProgressResponse before = activity(progress.summary(ep), "FOUNDATION_CONCRETE");
+        assertEquals(0, new BigDecimal("4").compareTo(before.total()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(before.done()));
+        assertEquals(TrackProgressResponse.CellState.DRAFT, cell(track, profiles.get(0), "FOUNDATION_CONCRETE").state());
+        assertEquals(TrackProgressResponse.CellState.PENDING, cell(track, profiles.get(2), "FOUNDATION_CONCRETE").state());
+
+        DailyReportResponse submitted = reports.submit(report.id());
+
+        assertEquals(DailyReportStatus.SUBMITTED, submitted.status());
+        assertNotNull(submitted.submittedAt());
+        ActivityProgressResponse after = activity(progress.summary(ep), "FOUNDATION_CONCRETE");
+        assertEquals(0, new BigDecimal("2").compareTo(after.done()));
+        assertEquals(0, new BigDecimal("2").compareTo(after.pending()));
+        assertEquals(0, new BigDecimal("0.5").compareTo(after.ratio()));
+        TrackProgressResponse.Cell done = cell(track, profiles.get(0), "FOUNDATION_CONCRETE");
+        assertEquals(TrackProgressResponse.CellState.DONE, done.state());
+        assertEquals(report.code(), done.reportCode());
+
+        DomainEvent event = eventsOf(report.id()).getLast();
+        assertEquals("submitted", event.eventName());
+        assertEquals(report.code(), event.values().get("code"));
+        assertEquals(2L, event.values().get("entries"));
+        assertEquals(5L, event.values().get("people"));
+        assertEquals("equipo.jefe", ((Map<?, ?>) event.values().get("leader")).get("username"));
+
+        assertThrows(ReportRuleException.class, () -> reports.addEntries(report.id(),
+                new ProgressEntriesRequest("FOUNDATION_CONCRETE", profiles.subList(2, 3), null, null, null)), "A submitted report is not edited");
+
+        DailyReportResponse approved = reports.approve(report.id());
+        assertEquals(DailyReportStatus.APPROVED, approved.status());
+        assertEquals("approved", eventsOf(report.id()).getLast().eventName());
+        assertThrows(ReportRuleException.class, () -> reports.reject(report.id(), "tarde"), "An approved report does not go back");
+        assertThrows(ReportRuleException.class, () -> reports.delete(report.id()));
+        assertFalse(reports.findRevisions(report.id(), PageRequest.of(0, 10)).content().isEmpty());
+    }
+
+    @Test
+    void onlyWhatAppliesAndIsOfThePackageOfTheReportIsRecorded() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        long bare = randomId();
+        long foreign = randomId();
+        long cantilever = randomId();
+        handle(CONFIGURATION, profile(bare, "P-BARE", track, ep, "10", 1, Map.of("cantilevers", List.of(Map.of("id", cantilever)))), 1L);
+        handle(CONFIGURATION, profile(foreign, "P-FOREIGN", randomId(), randomId(), "10", 1, Map.of("foundation", Map.of("id", 1, "code", "M1"))), 2L);
+        UUID bareId = element(WorkElementType.PROFILE, bare).getId();
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null)).id();
+
+        assertThrows(ValidationException.class, () -> add(report, "FOUNDATION_CONCRETE", bareId), "It has no foundation");
+        assertThrows(ValidationException.class, () -> add(report, "FOUNDATION_CONCRETE", element(WorkElementType.PROFILE, foreign).getId()),
+                "Of another execution package");
+        assertThrows(ValidationException.class, () -> add(report, "CANTILEVER_ASSEMBLY", bareId), "A cantilever activity on a profile");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("POLE_ERECTION", List.of(bareId, bareId), null, null, null)), "Twice in the list");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("POLE_ERECTION", List.of(bareId), null, new BigDecimal("2"), null)), "Units, not a quantity");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", List.of(bareId), null, null, null)), "Metres on a wire run");
+        assertThrows(NotFoundException.class, () -> add(report, "NO_SUCH", bareId));
+        assertThrows(NotFoundException.class, () -> add(report, "POLE_ERECTION", UUID.randomUUID()));
+
+        assertNull(add(report, "SETTING_OUT", bareId).getFirst().warning(), "The first activity has none before it");
+        assertNull(add(report, "POLE_ERECTION", bareId).getFirst().warning(), "Setting out is done, and the foundation does not apply");
+        assertEquals(1, add(report, "CANTILEVER_ASSEMBLY", element(WorkElementType.CANTILEVER, cantilever).getId()).size());
+        assertEquals(3, reports.findById(report).entries().size());
+    }
+
+    /** Un elemento se hace una vez por actividad, en cualquier parte: el segundo que lo registra recibe un 409. */
+    @Test
+    void anElementIsDoneOncePerActivityWhicheverReportRecordsIt() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID first = constructionTeam(ep);
+        UUID second = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 1);
+        UUID one = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, first, ep, null, null)).id();
+        UUID other = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, second, ep, null, null)).id();
+
+        add(one, "SETTING_OUT", profiles.getFirst());
+        ProgressRuleException again = assertThrows(ProgressRuleException.class, () -> add(other, "SETTING_OUT", profiles.getFirst()));
+        assertTrue(again.getMessage().contains(reports.findById(one).code()), "It says where it already is");
+
+        // Dos equipos a la vez sobre el mismo poste: el indice unico deja pasar a uno.
+        List<Throwable> failures = runAtOnce(
+                () -> add(one, "POLE_ERECTION", profiles.getFirst()),
+                () -> add(other, "POLE_ERECTION", profiles.getFirst()));
+        assertEquals(1, failures.size(), "Exactly one of the two is refused: " + failures);
+        assertEquals(1, reports.findById(one).entries().size() + reports.findById(other).entries().size() - 1);
+
+        // Quitar la linea deja el elemento libre otra vez.
+        UUID entry = reports.findById(one).entries().stream().filter(line -> line.activityCode().equals("SETTING_OUT")).findFirst().orElseThrow().id();
+        reports.deleteEntry(one, entry);
+        assertEquals(1, add(other, "SETTING_OUT", profiles.getFirst()).size());
+        assertThrows(NotFoundException.class, () -> reports.deleteEntry(one, entry));
+    }
+
+    /** Los metros de un canton admiten parciales y no pasan de su longitud, tampoco con dos partes a la vez. */
+    @Test
+    void theMetresRecordedOnAWireRunNeverPassItsLength() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID first = constructionTeam(ep);
+        UUID second = constructionTeam(ep);
+        profilesWithFoundation(track, ep, 1);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("0"), new BigDecimal("1000"), null, null));
+        WireRunResponse foreign = wireRuns.create(new WireRunRequest("C-01", randomId(), BigDecimal.ZERO, BigDecimal.TEN, null, null));
+        UUID one = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, first, ep, null, null)).id();
+        UUID other = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, second, ep, null, null)).id();
+
+        ProgressEntryResponse partial = reports.addEntries(one,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("400.5"), "Primera bobina")).getFirst();
+        assertEquals(WorkUnit.METRE, partial.unit());
+        assertEquals(run.id(), partial.wireRun().id());
+        assertThrows(ProgressRuleException.class, () -> reports.addEntries(other,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("599.501"), null)), "One millimetre too many");
+        assertThrows(ValidationException.class, () -> reports.addEntries(one,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, foreign.id(), BigDecimal.ONE, null)), "A wire run of another package");
+        assertThrows(ValidationException.class, () -> reports.addEntries(one,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), null, null)), "Without its metres");
+
+        // Cada actividad lleva su cuenta: el hilo de contacto parte de cero en el mismo canton.
+        List<Throwable> failures = runAtOnce(
+                () -> reports.addEntries(one, new ProgressEntriesRequest("CONTACT_WIRE_STRINGING", null, run.id(), new BigDecimal("600"), null)),
+                () -> reports.addEntries(other, new ProgressEntriesRequest("CONTACT_WIRE_STRINGING", null, run.id(), new BigDecimal("600"), null)));
+        assertEquals(1, failures.size(), "600 + 600 do not fit in 1000: " + failures);
+        assertTrue(failures.getFirst() instanceof ProgressRuleException, failures.toString());
+
+        reports.submit(one);
+        ActivityProgressResponse stringing = activity(progress.summary(ep), "MESSENGER_STRINGING");
+        assertEquals(WorkUnit.METRE, stringing.unit());
+        assertEquals(0, new BigDecimal("1000").compareTo(stringing.total()));
+        assertEquals(0, new BigDecimal("400.5").compareTo(stringing.done()));
+        TrackProgressResponse strip = progress.track(track);
+        TrackProgressResponse.Metres metres = strip.wireRuns().getFirst().metres().get("MESSENGER_STRINGING");
+        assertEquals(0, new BigDecimal("400.5").compareTo(metres.done()));
+        assertEquals(ep, strip.executionPackageId());
+
+        assertThrows(ProgressRuleException.class, () -> wireRuns.delete(run.id()), "It has progress on it");
+        wireRuns.delete(foreign.id());
+    }
+
+    @Test
+    void aTeamHasOneReportPerDateAndShiftAndOnlyOfItsPackages() throws Exception {
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        LocalDate date = LocalDate.now().minusDays(3);
+        DailyReportResponse day = reports.create(new DailyReportRequest(date, WorkShift.DAY, team, ep, null, null));
+
+        ReportRuleException twice = assertThrows(ReportRuleException.class,
+                () -> reports.create(new DailyReportRequest(date, WorkShift.DAY, team, ep, null, null)));
+        assertTrue(twice.getMessage().contains(day.code()));
+        DailyReportResponse night = reports.create(new DailyReportRequest(date, WorkShift.NIGHT, team, ep, null, null));
+        assertThrows(ReportRuleException.class, () -> reports.patch(night.id(),
+                MergePatch.of(new DailyReportUpdateRequest(null, WorkShift.DAY, null, null, night.version()))), "It would be the second of the day");
+        assertThrows(ValidationException.class, () -> reports.create(new DailyReportRequest(date, WorkShift.DAY, team, randomId(), null, null)),
+                "The team does not work in that package");
+        assertThrows(NotFoundException.class, () -> reports.create(new DailyReportRequest(date, WorkShift.DAY, UUID.randomUUID(), ep, null, null)));
+
+        DailyReportResponse moved = reports.patch(night.id(), new MergePatch<>(
+                new DailyReportUpdateRequest(date.minusDays(1), null, null, "Lluvia", night.version()), Set.of("notes")));
+        assertEquals(date.minusDays(1), moved.reportDate());
+        assertEquals("Lluvia", moved.incidents());
+        assertThrows(StaleVersionException.class, () -> reports.patch(night.id(),
+                MergePatch.of(new DailyReportUpdateRequest(null, null, "x", null, night.version()))));
+
+        // Un equipo desactivado ya no tiene partes nuevos.
+        Map<String, Object> values = new HashMap<>(teamExample("updated").values());
+        values.put("discipline", "CONSTRUCTION");
+        handle(RESOURCES, new IncomingEvent("team", team.toString(), "deactivated", values), null);
+        assertThrows(ReportRuleException.class, () -> reports.create(new DailyReportRequest(date.minusDays(9), WorkShift.DAY, team, ep, null, null)));
+
+        reports.delete(day.id());
+        assertThrows(NotFoundException.class, () -> reports.findById(day.id()));
+    }
+
+    /** Un parte vacio solo se envia diciendo por que no se trabajo; rechazarlo lo devuelve a borrador y deja de contar. */
+    @Test
+    void anEmptyReportNeedsItsIncidentsAndARejectedOneStopsCounting() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 2);
+        UUID empty = reports.create(new DailyReportRequest(LocalDate.now().minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+
+        assertThrows(ReportRuleException.class, () -> reports.submit(empty), "Nothing done and no reason");
+        assertThrows(ReportRuleException.class, () -> reports.approve(empty), "Not submitted");
+        assertThrows(ReportRuleException.class, () -> reports.reject(empty, "motivo"), "Not submitted");
+        DailyReportResponse read = reports.findById(empty);
+        reports.patch(empty, MergePatch.of(new DailyReportUpdateRequest(null, null, null, "No se dio el corte de via", read.version())));
+        assertEquals(DailyReportStatus.SUBMITTED, reports.submit(empty).status());
+
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(report, "SETTING_OUT", profiles.get(0));
+        reports.submit(report);
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(progress.summary(ep), "SETTING_OUT").done()));
+
+        DailyReportResponse rejected = reports.reject(report, " Falta el segundo poste ");
+
+        assertEquals(DailyReportStatus.DRAFT, rejected.status());
+        assertEquals("Falta el segundo poste", rejected.rejectionReason());
+        assertNotNull(rejected.rejectedAt());
+        assertNull(rejected.submittedAt());
+        DomainEvent event = eventsOf(report).getLast();
+        assertEquals("rejected", event.eventName());
+        assertEquals("Falta el segundo poste", event.values().get("rejectionReason"));
+        assertEquals(0, BigDecimal.ZERO.compareTo(activity(progress.summary(ep), "SETTING_OUT").done()), "Back in a draft: it does not count");
+
+        add(report, "SETTING_OUT", profiles.get(1));
+        DailyReportResponse again = reports.submit(report);
+        assertNull(again.rejectionReason(), "Submitted again, the reason is settled");
+        assertEquals(0, new BigDecimal("2").compareTo(activity(progress.summary(ep), "SETTING_OUT").done()));
+    }
+
+    /** Quien trabajo es una copia editable: se quita al ausente, se ajustan las horas y se anade un refuerzo de otro equipo. */
+    @Test
+    void whoWorkedIsACopyOfTheCrewThatIsAdjustedAndTakesReinforcements() {
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        UUID otherTeam = constructionTeam(ep);
+        TeamResponse own = teams.findById(team);
+        UUID reinforcement = teams.findById(otherTeam).members().getFirst().personId();
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+
+        DailyReportResponse changed = reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(own.leader().personId(), new BigDecimal("10")),
+                new ReportPersonRequest(own.members().get(0).personId(), new BigDecimal("6.5")),
+                new ReportPersonRequest(reinforcement, new BigDecimal("4")))));
+
+        assertEquals(3, changed.people().size());
+        assertEquals(0, new BigDecimal("20.5").compareTo(changed.personHours()));
+        assertEquals(List.of(ReportPersonRole.LEADER, ReportPersonRole.LINEMAN, ReportPersonRole.REINFORCEMENT),
+                changed.people().stream().map(person -> person.role()).toList());
+        assertTrue(changed.version() > 0, "Changing who worked changes the report");
+
+        assertThrows(ValidationException.class, () -> reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(UUID.randomUUID(), BigDecimal.ONE)))), "Nobody knows that person");
+        assertThrows(ValidationException.class, () -> reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(reinforcement, BigDecimal.ONE), new ReportPersonRequest(reinforcement, BigDecimal.ONE)))));
+        assertEquals(3, reports.findById(report).people().size(), "A refused list changes nothing");
+    }
+
+    /** Tener el permiso no basta: quien figura en un equipo escribe los partes de sus equipos. */
+    @Test
+    void whoeverIsInAConstructionTeamWritesOnlyTheReportsOfTheirTeams() {
+        long ep = randomId();
+        String foreman = "encargado." + UUID.randomUUID().toString().substring(0, 8);
+        UUID own = constructionTeam(ep, foreman);
+        UUID foreign = constructionTeam(ep);
+
+        try {
+            actAs(foreman, SecurityRoles.PRODUCTION_WRITE);
+            UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, own, ep, null, "Parada por lluvia")).id();
+            ScopeDeniedException denied = assertThrows(ScopeDeniedException.class,
+                    () -> reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, foreign, ep, null, null)));
+            assertTrue(denied.getMessage().contains(teams.findById(foreign).code()));
+            assertEquals(foreman, reports.submit(report).submittedBy());
+
+            // Otro usuario del mismo permiso que no figura en ningun equipo no tiene limite.
+            actAs("oficina.tecnica", SecurityRoles.PRODUCTION_WRITE);
+            UUID byOffice = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, foreign, ep, null, null)).id();
+
+            // El encargado no toca el parte de otro equipo; quien supervisa, si.
+            actAs(foreman.toUpperCase(), SecurityRoles.PRODUCTION_WRITE);
+            assertThrows(ScopeDeniedException.class, () -> reports.delete(byOffice), "The username is compared without case");
+            assertEquals(byOffice, reports.findById(byOffice).id(), "Reading is never limited");
+            actAs(foreman, SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_SUPERVISE);
+            reports.delete(byOffice);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** Un hito se cuenta una vez: la actividad que llega al 100 % en una via y en su paquete. */
+    @Test
+    void anActivityThatReachesItsWholeTrackAndPackageIsAMilestoneOnce() {
+        long ep = randomId();
+        long track = randomId();
+        long otherTrack = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 2);
+        List<UUID> others = profilesWithFoundation(otherTrack, ep, 1);
+        UUID first = reports.create(new DailyReportRequest(LocalDate.now().minusDays(2), WorkShift.DAY, team, ep, null, null)).id();
+        add(first, "SETTING_OUT", profiles.get(0));
+        reports.submit(first);
+        assertTrue(milestonesOf(ep).isEmpty(), "Half the track");
+
+        UUID second = reports.create(new DailyReportRequest(LocalDate.now().minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+        add(second, "SETTING_OUT", profiles.get(1));
+        reports.submit(second);
+
+        List<DomainEvent> reached = milestonesOf(ep);
+        assertEquals(1, reached.size(), "The track is finished, the package is not");
+        assertEquals("TRACK", reached.getFirst().values().get("scope"));
+        assertEquals(track, reached.getFirst().values().get("trackId"));
+        assertEquals("track-" + track + "-SETTING_OUT", reached.getFirst().entityId());
+        assertEquals("SETTING_OUT", ((Map<?, ?>) reached.getFirst().values().get("activity")).get("code"));
+        assertEquals(reports.findById(second).code(), reached.getFirst().values().get("reportCode"));
+
+        UUID third = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(third, "SETTING_OUT", others.getFirst());
+        reports.submit(third);
+
+        List<String> scopes = milestonesOf(ep).stream().map(event -> event.values().get("scope").toString()).toList();
+        assertEquals(List.of("TRACK", "TRACK", "PACKAGE"), scopes, "The other track and, with it, the whole package");
+
+        // Rechazar y volver a enviar no lo cuenta dos veces.
+        actAsSupervisor();
+        try {
+            reports.reject(third, "revisar");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        reports.submit(third);
+        assertEquals(3, milestonesOf(ep).size());
+    }
+
+    /** Lo previsto es lineal entre el inicio y el fin de la actividad en el paquete, y el panel dice como va. */
+    @Test
+    void theProgressIsComparedWithWhatWasPlannedForToday() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 4);
+        LocalDate today = LocalDate.now();
+
+        TargetResponse target = targets.put(ep, "setting_out", new TargetRequest(today.minusDays(9), today.plusDays(10), null));
+        assertEquals("SETTING_OUT", target.activityCode());
+        assertEquals(1, targets.findAll(ep).size());
+        assertThrows(ValidationException.class, () -> targets.put(ep, "SETTING_OUT", new TargetRequest(today, today.minusDays(1), null)));
+        assertThrows(StaleVersionException.class,
+                () -> targets.put(ep, "SETTING_OUT", new TargetRequest(today, today, target.version() + 5)));
+
+        ActivityProgressResponse nothingDone = activity(progress.summary(ep), "SETTING_OUT");
+        assertEquals(0, new BigDecimal("0.5").compareTo(nothingDone.plannedRatio()), "Ten of twenty days");
+        assertEquals(PlannedProgress.Status.BEHIND, nothingDone.status());
+        assertNull(activity(progress.summary(ep), "POLE_ERECTION").status(), "Without a target there is nothing to compare with");
+
+        UUID report = reports.create(new DailyReportRequest(today, WorkShift.DAY, team, ep, null, null)).id();
+        reports.addEntries(report, new ProgressEntriesRequest("SETTING_OUT", profiles.subList(0, 2), null, null, null));
+        reports.submit(report);
+        ProgressSummaryResponse half = progress.summary(ep);
+        assertEquals(PlannedProgress.Status.ON_TRACK, activity(half, "SETTING_OUT").status());
+        assertEquals(today, half.asOf());
+        assertNotNull(half.ratio());
+        assertEquals(0, new BigDecimal("0.5").compareTo(half.plannedRatio()));
+
+        TargetResponse earlier = targets.put(ep, "SETTING_OUT", new TargetRequest(today.plusDays(1), today.plusDays(20), target.version()));
+        assertEquals(PlannedProgress.Status.AHEAD, activity(progress.summary(ep), "SETTING_OUT").status(), "It has not even started");
+        assertEquals(target.id(), earlier.id(), "Replaced, not duplicated");
+
+        targets.delete(ep, "SETTING_OUT");
+        assertTrue(targets.findAll(ep).isEmpty());
+        assertThrows(NotFoundException.class, () -> targets.delete(ep, "SETTING_OUT"));
+    }
+
+    /** El total pondera cada actividad por su peso, por via y por paquete; lo retirado en el origen deja de contar. */
+    @Test
+    void theTotalWeighsEachActivityAndWhatIsRemovedAtTheSourceStopsCounting() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        long kept = randomId();
+        long removed = randomId();
+        handle(CONFIGURATION, profile(kept, "P-KEPT", track, ep, "10", 1, Map.of()), 1L);
+        handle(CONFIGURATION, profile(removed, "P-REMOVED", track, ep, "20", 2, Map.of()), 2L);
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(report, "SETTING_OUT", element(WorkElementType.PROFILE, kept).getId());
+        add(report, "SETTING_OUT", element(WorkElementType.PROFILE, removed).getId());
+        reports.submit(report);
+
+        // Replanteo (peso 1) entero, izado (4), vestido (3) y puesta a tierra (1) sin empezar: 1 de 9.
+        TrackProgressSummaryResponse summary = progress.byTrack(ep).stream().filter(row -> row.trackId().equals(track)).findFirst().orElseThrow();
+        assertEquals(ep, summary.executionPackageId());
+        assertEquals(0, new BigDecimal("0.1111").compareTo(summary.ratio()));
+        assertEquals(0, new BigDecimal("0.1111").compareTo(progress.summary(ep).ratio()));
+        assertEquals(List.of("SETTING_OUT", "POLE_ERECTION", "POLE_DRESSING", "EARTHING"),
+                summary.activities().stream().map(count -> count.activityCode()).toList(), "Only what has something to do on the track");
+
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(removed), "deleted",
+                profileValues(removed, "P-REMOVED", track, ep, "20", 2, Map.of())), 3L);
+
+        ActivityProgressResponse settingOut = activity(progress.summary(ep), "SETTING_OUT");
+        assertEquals(0, BigDecimal.ONE.compareTo(settingOut.total()), "The removed one is out of the total");
+        assertEquals(0, BigDecimal.ONE.compareTo(settingOut.done()));
+        TrackProgressResponse strip = progress.track(track);
+        TrackProgressResponse.Element gone = strip.elements().stream().filter(element -> element.code().equals("P-REMOVED")).findFirst().orElseThrow();
+        assertFalse(gone.enabled(), "Shown, because something was recorded on it");
+        assertEquals(TrackProgressResponse.CellState.DONE, gone.cells().get("SETTING_OUT").state());
+        assertEquals(2, reports.findById(report).entries().size(), "What was recorded is not deleted");
+        assertFalse(reports.findById(report).entries().stream().filter(entry -> entry.element().code().equals("P-REMOVED")).findFirst()
+                .orElseThrow().element().enabled());
+    }
+
+    @Test
+    void theListOfReportsSaysHowMuchEachHasAndThePerformanceOfEachTeam() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 3);
+        LocalDate today = LocalDate.now();
+        UUID yesterday = reports.create(new DailyReportRequest(today.minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+        reports.addEntries(yesterday, new ProgressEntriesRequest("SETTING_OUT", profiles.subList(0, 2), null, null, null));
+        reports.submit(yesterday);
+        UUID now = reports.create(new DailyReportRequest(today, WorkShift.DAY, team, ep, null, null)).id();
+        add(now, "SETTING_OUT", profiles.get(2));
+        reports.submit(now);
+        UUID draft = reports.create(new DailyReportRequest(today, WorkShift.NIGHT, team, ep, null, null)).id();
+
+        List<DailyReportSummaryResponse> listed = reports.search(null, team, ep, null, null, today.minusDays(1), today,
+                PageRequest.of(0, 10, org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "reportDate", "id"))).content();
+        assertEquals(3, listed.size());
+        DailyReportSummaryResponse first = listed.stream().filter(row -> row.id().equals(yesterday)).findFirst().orElseThrow();
+        assertEquals(2, first.entries());
+        assertEquals(5, first.people());
+        assertEquals(0, new BigDecimal("40").compareTo(first.personHours()));
+        assertEquals(1, reports.search(null, team, null, DailyReportStatus.DRAFT, WorkShift.NIGHT, null, null, PageRequest.of(0, 10)).content().size());
+        assertEquals(draft, reports.search(reports.findById(draft).code().toLowerCase(), null, null, null, null, null, null,
+                PageRequest.of(0, 10)).content().getFirst().id());
+
+        TeamPerformanceResponse performance = progress.byTeam(ep, today.minusDays(1), today).stream()
+                .filter(row -> row.teamId().equals(team)).findFirst().orElseThrow();
+        assertEquals("SETTING_OUT", performance.activityCode());
+        assertEquals(0, new BigDecimal("3").compareTo(performance.quantity()));
+        assertEquals(2, performance.days());
+        assertEquals(0, new BigDecimal("1.5").compareTo(performance.perDay()));
+        assertEquals(0, new BigDecimal("80").compareTo(performance.personHours()), "Two days of five people at eight hours");
+        assertTrue(progress.byTeam(ep, today.plusDays(1), null).isEmpty());
+    }
+
+    // ------------------------------------------------------------------------------------------------
 
     private void handle(String source, IncomingEvent event, Long sequenceNumber) {
         IncomingEventHandler handler = handlers.stream()
@@ -648,6 +1151,109 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
     private static IncomingEvent event(String entity, long id, String eventName, Map<String, Object> values) {
         return new IncomingEvent(entity, String.valueOf(id), eventName, values);
+    }
+
+    /** Un equipo de construccion con el jefe y los cuatro linemen del ejemplo de mto-resources, en ese paquete. */
+    private UUID constructionTeam(long executionPackageId) {
+        return constructionTeam(executionPackageId, "equipo.jefe");
+    }
+
+    private UUID constructionTeam(long executionPackageId, String leaderUsername) {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> values;
+        try {
+            values = new HashMap<>(teamExample("updated").values());
+        } catch (IOException unreadable) {
+            throw new IllegalStateException(unreadable);
+        }
+        values.put("discipline", "CONSTRUCTION");
+        values.put("code", "CT-" + id.toString().substring(0, 8));
+        values.put("executionPackageIds", List.of(executionPackageId));
+        // Cada equipo, con su propia gente: los ids del ejemplo se repetirian entre equipos.
+        Map<String, Object> leader = new HashMap<>((Map<String, Object>) values.get("leader"));
+        leader.put("personId", UUID.randomUUID().toString());
+        leader.put("username", leaderUsername);
+        values.put("leader", leader);
+        List<Map<String, Object>> members = new ArrayList<>();
+        for (Object member : (List<?>) values.get("members")) {
+            Map<String, Object> copy = new HashMap<>((Map<String, Object>) member);
+            copy.put("personId", UUID.randomUUID().toString());
+            copy.put("username", null);
+            members.add(copy);
+        }
+        values.put("members", members);
+        values.put("supervisor", null);
+        values.put("chiefSupervisor", null);
+        handle(RESOURCES, new IncomingEvent("team", id.toString(), "created", values), null);
+        return id;
+    }
+
+    /** Perfiles con cimentacion en una via de un paquete, en orden; devuelve sus ids de elemento. */
+    private List<UUID> profilesWithFoundation(long track, long executionPackageId, int count) {
+        List<UUID> ids = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            long source = randomId();
+            handle(CONFIGURATION, profile(source, "P-" + index, track, executionPackageId, String.valueOf(index * 50), index,
+                    Map.of("foundation", Map.of("id", 1, "code", "M1"))), null);
+            ids.add(element(WorkElementType.PROFILE, source).getId());
+        }
+        return ids;
+    }
+
+    private List<ProgressEntryResponse> add(UUID report, String activityCode, UUID elementId) {
+        return reports.addEntries(report, new ProgressEntriesRequest(activityCode, List.of(elementId), null, null, null));
+    }
+
+    private static ActivityProgressResponse activity(ProgressSummaryResponse summary, String code) {
+        return summary.activities().stream().filter(activity -> activity.activityCode().equals(code)).findFirst().orElseThrow();
+    }
+
+    private TrackProgressResponse.Cell cell(long track, UUID elementId, String activityCode) {
+        return progress.track(track).elements().stream().filter(element -> element.id().equals(elementId)).findFirst().orElseThrow()
+                .cells().get(activityCode);
+    }
+
+    private List<DomainEvent> eventsOf(UUID reportId) {
+        return List.copyOf(events.published).stream().filter(event -> event.entityId().equals(reportId.toString())).toList();
+    }
+
+    private List<DomainEvent> milestonesOf(long executionPackageId) {
+        return List.copyOf(events.published).stream()
+                .filter(event -> event.entityName().equals("milestone") && Long.valueOf(executionPackageId).equals(event.values().get("executionPackageId")))
+                .toList();
+    }
+
+    private static void actAs(String username, String... roles) {
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject(UUID.randomUUID().toString())
+                .claim("preferred_username", username).build();
+        List<SimpleGrantedAuthority> authorities = java.util.Arrays.stream(roles).map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, authorities, username));
+    }
+
+    private static void actAsSupervisor() {
+        actAs("produccion.responsable", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_SUPERVISE);
+    }
+
+    /** Lanza las dos tareas a la vez, cada una en su hilo, y devuelve lo que fallo. */
+    private static List<Throwable> runAtOnce(Runnable first, Runnable second) throws Exception {
+        List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch start = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (Runnable task : List.of(first, second)) {
+            threads.add(Thread.ofPlatform().start(() -> {
+                try {
+                    start.await();
+                    task.run();
+                } catch (Throwable failure) {
+                    failures.add(failure);
+                }
+            }));
+        }
+        start.countDown();
+        for (Thread thread : threads) {
+            thread.join(30_000);
+        }
+        return failures;
     }
 
     /** Un id que no choca con los de otros casos ni con los de otra ejecucion sobre la misma base. */

@@ -26,7 +26,7 @@ public final class SecurityRoles {
      */
     public static final String PRODUCTION_SUPERVISE = "PRODUCTION_SUPERVISE";
 
-    /** Todo DELETE: un parte en borrador, una linea, un canton. */
+    /** Borrar algo entero: un parte en borrador, un canton, un objetivo. Quitar una linea de un parte es de quien escribe. */
     public static final String PRODUCTION_DELETE = "PRODUCTION_DELETE";
 
     /** Lectura de los endpoints de Actuator. */

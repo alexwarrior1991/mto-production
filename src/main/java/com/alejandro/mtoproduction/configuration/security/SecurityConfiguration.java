@@ -130,6 +130,11 @@ public class SecurityConfiguration {
                                 .hasRole(SecurityRoles.PRODUCTION_WRITE);
                     }
 
+                    // Quitar una linea de un parte en borrador es de quien lo escribe: es corregir lo que
+                    // acaba de registrar. Va antes que la regla del DELETE, que es borrar algo entero.
+                    authorize.requestMatchers(HttpMethod.DELETE, API + "/daily-reports/*/entries/*", API + "/daily-reports/*/materials/*")
+                            .hasRole(SecurityRoles.PRODUCTION_WRITE);
+
                     authorize.requestMatchers(HttpMethod.DELETE, API + "/**").hasRole(SecurityRoles.PRODUCTION_DELETE);
 
                     // Cualquier otra escritura bajo la API se deniega: un recurso nuevo declara su

@@ -11,15 +11,18 @@
   `production_team` con su dotación, alimentados por sus manejadores con la marca de secuencia dentro de la
   sentencia; el catálogo `work_activity` sembrado con las 17 actividades y editable por su código; los
   cantones (`wire_run`) con su propuesta desde los anclajes de la vía. Lectura de elementos y equipos.
+- **Fase 2, partes y avance** (`V5`). El parte diario con su dotación copiada del equipo, sus líneas de
+  avance (una actividad sobre varios elementos, o metros sobre un cantón) y sus estados; las reglas que
+  decide la base (un parte por equipo, fecha y turno; un elemento una vez por actividad; los metros de un
+  cantón con su fila bloqueada); el ámbito por equipo (`ProductionScope`, 403 `SCP-403`); el avance
+  calculado por actividad, vía y equipo, con la tira de una vía; los objetivos y lo previsto; y los eventos
+  propios (`daily-report.*`, `milestone.reached`) con sus ejemplos.
 
 ## Siguiente
 
 - **Revisar el catálogo y la propuesta de cantones con la documentación de diseño de la catenaria** (OCS
   preliminary design, procedimientos de montaje), cuando esté accesible: qué códigos de anclaje delimitan un
   cantón y si falta o sobra alguna actividad.
-- **Fase 2, partes y avance.** El ámbito por equipo (`ProductionScope`) y el parte diario con sus personas y sus líneas de avance, sus estados, las
-  reglas que decide la base (una vez por actividad, los metros de un cantón), las consultas de avance por
-  actividad, vía y equipo, los objetivos y los eventos propios con sus ejemplos.
 - **Fase 3, web.** Las pantallas en `mto-frontend` y `mto-backoffice`, con las mismas rutas
   (`produccion/*`) y las mismas reglas.
 - **Fase 4, material.** Las líneas de material del parte y su salida idempotente en `mto-stock`.

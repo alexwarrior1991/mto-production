@@ -33,9 +33,20 @@ con el sobre `AsynchronousMessage` de los hermanos (`actor`, `correlationId`) y 
 `DomainEventPublisher.publish` es la única puerta y se llama dentro de la transacción de negocio: el evento
 va a `outbox_message` y el relay lo publica después con publisher confirms.
 
-Eventos previstos (fase 2): `daily-report.submitted`, `daily-report.approved`, `daily-report.rejected` y
-`milestone.reached`. **Las claves solo se añaden**; un evento o una clave nuevos cambian su ejemplo en
-`docs/messaging/examples/` en el mismo commit.
+| Clave de enrutado | Cuándo | `values` |
+|---|---|---|
+| `mto.production.daily-report.submitted` | Un parte se envía | `code`, `reportDate`, `shift`, `status`, `executionPackageId`, `team{id, code, name}`, `leader{personId, code, fullName, username}`, `entries`, `people`, `personHours`, `incidents`, `submittedBy`, `approvedBy`, `rejectedBy`, `rejectionReason` |
+| `mto.production.daily-report.approved` | Se aprueba | las mismas |
+| `mto.production.daily-report.rejected` | Se rechaza y vuelve a borrador | las mismas, con `rejectionReason` |
+| `mto.production.milestone.reached` | Una actividad llega al 100 % en una vía o en un paquete, una sola vez | `scope` (`TRACK`/`PACKAGE`), `trackId`, `executionPackageId`, `activity{code, name, unit}`, `total`, `reportId`, `reportCode`, `reportDate` |
+
+Los nombres y los `values` viven en `ProductionEvents` y en ningún otro sitio. El `entityId` de un hito es
+`<scope>-<id>-<activityCode>`. `leader` es el jefe del equipo tal como es ahora: es a quien avisa un rechazo.
+
+**Las claves solo se añaden**; un evento o una clave nuevos cambian su ejemplo en `docs/messaging/examples/`
+en el mismo commit. `MessagingContractExamplesTest` construye cada ejemplo con `ProductionEvents` y la
+factoría real y lo compara con el fichero; `MESSAGING_EXAMPLES_WRITE=true ./mvnw test
+-Dtest=MessagingContractExamplesTest` los regenera.
 
 ## Los contratos copiados
 

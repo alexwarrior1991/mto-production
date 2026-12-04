@@ -75,6 +75,17 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
   (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
   por equipo, fecha y turno.
+- **Toda escritura sobre un parte empieza por su fila bloqueada** (`DailyReportRepository.findByIdForUpdate`),
+  y dentro del ámbito de quien escribe (`ProductionScope`, 403 `SCP-403`). Solo un borrador se edita; tocar
+  sus personas o sus líneas sube su versión.
+- **Lo que cuenta en el avance es lo de un parte enviado o aprobado.** Un borrador ocupa (el elemento ya
+  no se puede registrar en otro parte) pero no cuenta; rechazar un parte lo devuelve a borrador.
+- **El orden de las actividades avisa, no bloquea**: la línea se guarda y su respuesta trae `warning`.
+- **Un hito se publica una vez**: lo decide la fila de `progress_milestone` (`on conflict do nothing`), y no
+  se retira.
+- **Quitar una línea de un parte es `production-write`**, no `production-delete`: su regla va antes que la
+  del `DELETE` en la cadena.
+- **Los nombres y los `values` de cada evento viven en `ProductionEvents`** y en ningún otro sitio.
 - **Supervisar no sustituye a escribir**: lo que es de quien supervisa pide `production-supervise` **y**
   `production-write` (`SUPERVISE_AND_WRITE` en `SecurityConfiguration`). Ningún permiso implica otro, y
   cualquier escritura sin regla bajo la API se deniega.
@@ -100,7 +111,9 @@ Tomcat contra un PostgreSQL real, los hilos virtuales y que un `@Scheduled` bloq
 `src/test/resources/contracts/`), `BusinessLayerTest` (los servicios y los manejadores **contra un
 PostgreSQL real** con el contexto entero y un `RecordingEventPublisher` `@Primary`, como en `mto-resources`:
 las reglas son de filas; cada caso crea lo suyo con ids aleatorios porque la base se comparte, y los
-ejemplos de los productores pasan por el manejador real hasta la fila), `DomainModelTest`,
+ejemplos de los productores pasan por el manejador real hasta la fila; lo que solo decide la base se prueba
+con dos hilos a la vez, `runAtOnce`; quien escribe se fija con `actAs(usuario, roles)`),
+`MessagingContractExamplesTest` (un JSON por evento publicado), `DomainModelTest`,
 `JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`) y los tests propios del outbox bajo
 `infrastructure/messaging/outbox`. `support/PostgreSQLTestContainer` levanta `postgres:17-alpine` o usa
 `TEST_DATABASE_URL`/`TEST_DATABASE_USERNAME`/`TEST_DATABASE_PASSWORD`; sin ninguna de las dos cosas el

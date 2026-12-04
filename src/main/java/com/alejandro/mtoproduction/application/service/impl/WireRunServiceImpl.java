@@ -9,6 +9,7 @@ import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
 import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
+import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
 import com.alejandro.mtoproduction.application.exception.StaleVersionException;
 import com.alejandro.mtoproduction.application.exception.ValidationException;
 import com.alejandro.mtoproduction.application.mapper.AuditableMapper;
@@ -18,6 +19,7 @@ import com.alejandro.mtoproduction.application.service.WireRunService;
 import com.alejandro.mtoproduction.domain.model.WireRunPlanner;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireRun;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressEntryRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WireRunRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WorkElementRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.specification.WireRunSpecification;
@@ -41,6 +43,7 @@ class WireRunServiceImpl implements WireRunService {
 
     private final WireRunRepository repository;
     private final WorkElementRepository elementRepository;
+    private final ProgressEntryRepository entryRepository;
     private final AuditableMapper auditableMapper;
     private final EntityAuditService auditService;
 
@@ -103,7 +106,12 @@ class WireRunServiceImpl implements WireRunService {
     @Override
     @Transactional
     public void delete(UUID id) {
-        repository.delete(run(id));
+        WireRun run = run(id);
+        if (entryRepository.existsOnWireRun(id)) {
+            throw new ProgressRuleException("Wire run %s has progress recorded on it and cannot be deleted: disable it instead"
+                    .formatted(run.getCode()));
+        }
+        repository.delete(run);
     }
 
     @Override

@@ -2,9 +2,8 @@
 
 Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/swagger-ui.html` (`dev`).
 
-> Estado: elementos, equipos, actividades y cantones están hechos. Las rutas de los partes, el avance y los
-> objetivos tienen su permiso fijado en la cadena (`SecurityConfiguration`, `ApiAuthorizationRulesTest`) y
-> sus controladores llegan con la fase 2.
+> Estado: todo lo de este documento está hecho, salvo las líneas de material de un parte
+> (`/daily-reports/{id}/materials`), que llegan con la fase 4.
 
 ## Recursos
 
@@ -15,7 +14,15 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Actividades | `GET /activities` (el catálogo entero, en su orden), `GET /activities/{code}`, `PATCH /activities/{code}` (nombre, orden, peso, activa), `GET /activities/{code}/revisions` |
 | Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=`, `GET /wire-runs/{id}/revisions` |
 
+| Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
+| Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks`, `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress` |
+| Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
+
 Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
+
+`POST /daily-reports/{id}/entries` registra una actividad sobre varios elementos de una vez
+(`{"activityCode", "elementIds": [...]}`) o unos metros sobre un cantón (`{"activityCode", "wireRunId",
+"quantity"}`), y responde 201 con las líneas creadas; cada una puede traer un `warning`.
 
 ## Rutas y permisos
 
@@ -25,7 +32,8 @@ Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
 | `/daily-reports`, `/daily-reports/**` | `POST`, `PUT`, `PATCH` | `production-write` |
 | `/daily-reports/{id}/approve`, `/reject` | `POST` | `production-supervise` **y** `production-write` |
 | `/wire-runs/**`, `/activities/**`, `/targets/**` | `POST`, `PUT`, `PATCH` | `production-supervise` **y** `production-write` |
-| cualquiera bajo la API | `DELETE` | `production-delete` |
+| `/daily-reports/{id}/entries/{entryId}`, `/daily-reports/{id}/materials/{lineId}` | `DELETE` | `production-write`: quitar una línea es corregir lo que se acaba de registrar |
+| cualquier otra bajo la API | `DELETE` | `production-delete` |
 | cualquier otra escritura | | denegada: un recurso nuevo declara su permiso o no existe |
 | `/actuator/**` | `GET` | `ops-metrics` (salvo `health` e `info`, abiertos) |
 | `/actuator/**` | `POST`, `DELETE` | `ops-write` |

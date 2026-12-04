@@ -122,11 +122,21 @@ class ApiAuthorizationRulesTest {
     }
 
     @Test
-    void deletingIsProductionDeleteAndWritingDoesNotImplyIt() throws Exception {
+    void deletingSomethingWholeIsProductionDeleteAndWritingDoesNotImplyIt() throws Exception {
         expect(delete(API + "/daily-reports/1"), 200, DELETE);
-        expect(delete(API + "/daily-reports/1/entries/2"), 200, DELETE);
         expect(delete(API + "/wire-runs/1"), 200, DELETE);
+        expect(delete(API + "/targets/5/FOUNDATION_CONCRETE"), 200, DELETE);
         expect(delete(API + "/daily-reports/1"), 403, WRITE, SUPERVISE, READ);
+        expect(delete(API + "/targets/5/FOUNDATION_CONCRETE"), 403, WRITE, SUPERVISE);
+    }
+
+    /** Quitar una linea de un parte es corregir lo que se acaba de registrar: es de quien escribe, no de quien borra. */
+    @Test
+    void removingALineOfAReportIsProductionWrite() throws Exception {
+        expect(delete(API + "/daily-reports/1/entries/2"), 200, WRITE);
+        expect(delete(API + "/daily-reports/1/materials/2"), 200, WRITE);
+        expect(delete(API + "/daily-reports/1/entries/2"), 403, DELETE);
+        expect(delete(API + "/daily-reports/1/entries/2"), 403, READ, SUPERVISE);
     }
 
     @Test
@@ -180,7 +190,8 @@ class ApiAuthorizationRulesTest {
             return "ok";
         }
 
-        @DeleteMapping({"/daily-reports/{id}", "/daily-reports/{id}/entries/{entry}", "/wire-runs/{id}"})
+        @DeleteMapping({"/daily-reports/{id}", "/daily-reports/{id}/entries/{entry}", "/daily-reports/{id}/materials/{line}",
+                "/wire-runs/{id}", "/targets/{id}/{activity}"})
         String remove(@PathVariable String id) {
             return "ok";
         }

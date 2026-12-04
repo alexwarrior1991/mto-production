@@ -1,7 +1,7 @@
 # Modelo de dominio
 
-> Estado: elementos, equipos, actividades y cantones están hechos (fase 1). El parte diario, el avance y el
-> ámbito son diseño aprobado y llegan con la fase 2 (`05-development-roadmap.md`).
+> Estado: todo lo de este documento está hecho (fases 1 y 2), salvo las líneas de material del parte, que
+> llegan con la fase 4 (`05-development-roadmap.md`).
 
 ## Elemento (`work_element`)
 
@@ -50,18 +50,55 @@ material. `DRAFT → SUBMITTED → APPROVED`; rechazar lo devuelve a `DRAFT` con
 
 Reglas:
 
-- Un parte por equipo, fecha y turno.
-- Un elemento se hace una vez por actividad; los metros de un cantón no pasan de su longitud.
-- Solo se registra lo que aplica y dentro del EP del parte.
-- El avance cuenta lo de partes enviados y aprobados; un parte aprobado ya no cambia.
+- Un parte por equipo, fecha y turno (409 `RPT-001`). El equipo tiene que estar activo y trabajar en ese
+  paquete.
+- Nace con la dotación del equipo (jefe y linemen) a 8 horas cada uno. `PUT /people` sustituye la lista
+  entera: se quita al ausente, se ajustan las horas y se añade un refuerzo de otro equipo de construcción.
+- Una línea es una actividad sobre un elemento (cantidad 1; varias de una vez con `elementIds`) o unos metros
+  sobre un cantón. Solo se registra lo que aplica (hormigonar un perfil sin cimentación es 400), sobre algo
+  activo y del paquete del parte.
+- Un elemento se hace **una vez** por actividad, en cualquier parte y en cualquier estado (409 `PRG-001`,
+  que dice en qué parte está). Quitar la línea lo deja libre.
+- Los metros de una actividad sobre un cantón, sumando todos los partes, no pasan de su longitud (409
+  `PRG-001`); cada actividad lleva su cuenta.
+- Registrar una actividad sin la anterior (la última de las que van antes, se miden sobre lo mismo y le
+  aplican) **avisa**, no bloquea: la línea se guarda y su respuesta trae `warning`.
+- Solo un borrador se edita. Se envía si tiene alguna línea o dice en sus incidencias por qué no se trabajó.
+  Rechazar uno enviado lo devuelve a borrador con el motivo, y deja de contar hasta que se envíe otra vez.
+  Uno aprobado ya no cambia.
+- Cambiar las personas o las líneas de un parte sube su `version`.
 
 ## Avance
 
-No se guarda: se calcula (hecho / aplicable) por actividad, vía y EP, ponderado por el peso de cada
-actividad para el total. Lo previsto es lineal entre el inicio y el fin de `activity_target`.
+No se guarda: se calcula (`ProgressQueryRepository`). Cuenta lo de partes **enviados y aprobados**.
+
+- Por actividad: `total` es cuántos elementos activos de su tipo le aplican (o los metros de los cantones
+  activos) y `done`, cuántos tienen su línea (o los metros registrados). `ratio = done / total`, de 0 a 1.
+- El total pondera cada actividad por su peso: `Σ(peso × ratio) / Σ(peso)`, contando solo las que tienen algo
+  que hacer.
+- Lo previsto (`activity_target`: inicio y fin de una actividad en un paquete) es lineal: a una fecha, los
+  días transcurridos sobre los días del plazo. Una actividad va `AHEAD`, `ON_TRACK` o `BEHIND` según lo real
+  menos lo previsto, con una tolerancia de dos puntos; sin objetivo, no se compara.
+- La tira de una vía (`GET /tracks/{id}/progress`) trae cada elemento en el orden físico (cada ménsula y cada
+  seccionador detrás de su poste) con una celda por actividad que le aplica: `DONE`, `DRAFT` (registrada en
+  un borrador, aún no cuenta) o `PENDING`; y cada cantón con los metros hechos y en borrador de cada
+  actividad. Un elemento retirado en el origen solo sale si tiene algo registrado.
+- El rendimiento (`GET /progress/teams`) es lo que hizo cada equipo de cada actividad entre dos fechas: la
+  cantidad, en cuántos días y con cuántas horas de persona.
+
+## Hitos
+
+Una actividad que llega al 100 % en una vía o en un paquete es un hito. Se miran al enviar un parte, solo
+para las actividades y las vías que toca. La fila de `progress_milestone` hace que el evento
+`milestone.reached` se publique **una vez**; un hito alcanzado no se retira si después aparece más que
+hacer.
 
 ## Equipos y ámbito
 
-Los equipos son los de disciplina `CONSTRUCTION` de `mto-resources`; los de mantenimiento se ignoran. Quien
-escribe y figura en algún equipo de construcción solo escribe los partes de sus equipos (403 `SCP-403`);
-quien no figura en ninguno, o supervisa, no tiene límite. Leer nunca se limita.
+Los equipos son los de disciplina `CONSTRUCTION` de `mto-resources`; los de mantenimiento se ignoran.
+
+Tener `production-write` no basta para escribir el parte de cualquier equipo (`ProductionScope`): quien
+figura, por su nombre de usuario y sin distinguir mayúsculas, en algún equipo de construcción activo (como
+jefe, supervisor, jefe de supervisores o lineman) solo escribe los partes de sus equipos; fuera es 403
+`SCP-403`. Quien no figura en ninguno, quien lleva `production-supervise` y todo con
+`app.scope.enabled=false` no tienen límite. Leer nunca se limita.

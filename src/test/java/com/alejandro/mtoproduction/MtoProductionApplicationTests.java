@@ -5,6 +5,9 @@ import com.alejandro.mtoproduction.application.service.EntityAuditService;
 import com.alejandro.mtoproduction.application.service.InboxMessageService;
 import com.alejandro.mtoproduction.application.service.InboxPurgeService;
 import com.alejandro.mtoproduction.application.service.ActivityService;
+import com.alejandro.mtoproduction.application.service.DailyReportService;
+import com.alejandro.mtoproduction.application.service.ProgressService;
+import com.alejandro.mtoproduction.application.service.TargetService;
 import com.alejandro.mtoproduction.application.service.IncomingEventHandler;
 import com.alejandro.mtoproduction.application.service.IncomingEventProcessor;
 import com.alejandro.mtoproduction.application.service.TeamService;
@@ -91,7 +94,7 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
         assertNotNull(context.getBean(SchedulingConfiguration.class), "The pool of the @Scheduled jobs");
         for (Class<?> type : List.of(DomainEventPublisher.class, InboxMessageService.class, InboxPurgeService.class,
                 IncomingEventProcessor.class, EntityAuditService.class, WorkElementService.class, TeamService.class,
-                ActivityService.class, WireRunService.class)) {
+                ActivityService.class, WireRunService.class, DailyReportService.class, ProgressService.class, TargetService.class)) {
             assertNotNull(context.getBean(type), type.getSimpleName());
         }
         // De que sale que hay que construir y quien lo construye.
