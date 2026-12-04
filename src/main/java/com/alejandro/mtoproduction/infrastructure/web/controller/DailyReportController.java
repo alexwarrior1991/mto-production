@@ -11,7 +11,10 @@ import com.alejandro.mtoproduction.application.dto.report.ProgressEntriesRequest
 import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
 import com.alejandro.mtoproduction.application.dto.report.RejectRequest;
 import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
+import com.alejandro.mtoproduction.application.dto.material.MaterialUsageRequest;
+import com.alejandro.mtoproduction.application.dto.material.MaterialUsageResponse;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
+import com.alejandro.mtoproduction.application.service.MaterialUsageService;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkShift;
 import io.swagger.v3.oas.annotations.Operation;
@@ -52,6 +55,7 @@ import java.util.UUID;
 public class DailyReportController {
 
     private final DailyReportService reportService;
+    private final MaterialUsageService materialService;
 
     @Operation(summary = "Create daily report", description = "Of a construction team, a date and a shift, in one of the team's "
             + "execution packages. Born as a draft with the crew of the team at 8 hours each. 409 RPT-001 when the team already has "
@@ -126,7 +130,37 @@ public class DailyReportController {
             + "submitted only with its incidents.")
     @PostMapping("/{id}/submit")
     public ResponseEntity<DailyReportResponse> submit(@PathVariable UUID id) {
-        return ResponseEntity.ok(reportService.submit(id));
+        DailyReportResponse submitted = reportService.submit(id);
+        if (submitted.materials().isEmpty()) {
+            return ResponseEntity.ok(submitted);
+        }
+        // Ya enviado y confirmado: ahora, fuera de su transaccion, las salidas de almacen de su material. Lo que
+        // falle queda en su linea (FAILED o REJECTED) y no deshace el envio.
+        materialService.syncReport(id);
+        return ResponseEntity.ok(reportService.findById(id));
+    }
+
+    @Operation(summary = "Record material used", description = "On a draft: a material and a warehouse of mto-stock, by their ids, and "
+            + "how much. Nothing leaves the warehouse until the report is submitted.")
+    @PostMapping("/{id}/materials")
+    public ResponseEntity<MaterialUsageResponse> addMaterial(@PathVariable UUID id, @Valid @RequestBody MaterialUsageRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(materialService.add(id, request));
+    }
+
+    @Operation(summary = "Remove a material line", description = "From a draft, with production-write. 409 RPT-001 if its material "
+            + "already left the warehouse (a report sent back to draft keeps what it took out).")
+    @DeleteMapping("/{id}/materials/{lineId}")
+    public ResponseEntity<Void> deleteMaterial(@PathVariable UUID id, @PathVariable UUID lineId) {
+        materialService.delete(id, lineId);
+        return ResponseEntity.noContent().build();
+    }
+
+    @Operation(summary = "Send a material line to the warehouse again", description = "For a line of a submitted or approved report whose "
+            + "output is PENDING, FAILED or REJECTED. Always 200: the line says how it went (stockStatus, stockError). The output is "
+            + "idempotent by its line, so repeating it never takes the material out twice.")
+    @PostMapping("/{id}/materials/{lineId}/sync")
+    public ResponseEntity<MaterialUsageResponse> syncMaterial(@PathVariable UUID id, @PathVariable UUID lineId) {
+        return ResponseEntity.ok(materialService.sync(id, lineId));
     }
 
     @Operation(summary = "Approve daily report", description = "A submitted one. An approved report no longer changes.")

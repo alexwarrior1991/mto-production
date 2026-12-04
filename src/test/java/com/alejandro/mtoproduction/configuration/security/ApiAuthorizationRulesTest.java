@@ -80,7 +80,8 @@ class ApiAuthorizationRulesTest {
     void theDailyReportsAndTheirLinesAreProductionWrite() throws Exception {
         for (MockHttpServletRequestBuilder request : new MockHttpServletRequestBuilder[]{post(API + "/daily-reports"),
                 patch(API + "/daily-reports/1"), post(API + "/daily-reports/1/entries"), put(API + "/daily-reports/1/people"),
-                post(API + "/daily-reports/1/materials"), post(API + "/daily-reports/1/submit")}) {
+                post(API + "/daily-reports/1/materials"), post(API + "/daily-reports/1/materials/2/sync"),
+                post(API + "/daily-reports/1/submit")}) {
             expect(request, 200, WRITE);
         }
         expect(post(API + "/daily-reports"), 403, READ, SUPERVISE, DELETE);
@@ -173,7 +174,7 @@ class ApiAuthorizationRulesTest {
             return "ok";
         }
 
-        @PostMapping({"/daily-reports", "/daily-reports/{id}/entries", "/daily-reports/{id}/materials", "/daily-reports/{id}/submit",
+        @PostMapping({"/daily-reports", "/daily-reports/{id}/entries", "/daily-reports/{id}/materials", "/daily-reports/{id}/materials/{line}/sync", "/daily-reports/{id}/submit",
                 "/daily-reports/{id}/approve", "/daily-reports/{id}/reject", "/wire-runs", "/elements", "/teams",
                 "/undeclared"})
         String create() {

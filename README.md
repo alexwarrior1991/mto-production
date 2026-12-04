@@ -14,7 +14,7 @@ API **Spring Boot 4.1 / Java 25**. La documentación va numerada en [`docs/`](do
 |---|---|---|
 | Qué hay que construir (perfiles, ménsulas, seccionadores, aisladores) | `mto-configuration` | Eventos de datos maestros, a una foto propia |
 | Quién construye (equipos de construcción) | `mto-resources` | Eventos de equipo, a una foto propia |
-| El material que se gasta | `mto-stock` | Salida idempotente por su API (fase 4) |
+| El material que se gasta | `mto-stock` | Salida idempotente por su API, al enviar el parte, con la cuenta de servicio `mto-production-svc` |
 | Los avisos | `mto-notification` | Lee los eventos que este servicio publica (fase 5) |
 | Las pantallas | `mto-frontend` y `mto-backoffice` | Por `mto-gateway`, prefijo `/api/production` (fase 3) |
 

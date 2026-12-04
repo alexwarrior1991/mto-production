@@ -23,7 +23,14 @@ import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
 import com.alejandro.mtoproduction.application.dto.report.ReportPersonRequest;
 import com.alejandro.mtoproduction.application.dto.target.TargetRequest;
 import com.alejandro.mtoproduction.application.dto.target.TargetResponse;
+import com.alejandro.mtoproduction.application.dto.material.MaterialUsageRequest;
+import com.alejandro.mtoproduction.application.dto.material.MaterialUsageResponse;
 import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
+import com.alejandro.mtoproduction.application.exception.StockRejectedException;
+import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
+import com.alejandro.mtoproduction.application.service.MaterialUsageService;
+import com.alejandro.mtoproduction.application.service.StockClient;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.MaterialSyncStatus;
 import com.alejandro.mtoproduction.application.exception.ReportRuleException;
 import com.alejandro.mtoproduction.application.exception.ScopeDeniedException;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
@@ -84,6 +91,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -125,6 +133,12 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         RecordingEventPublisher recordingEventPublisher() {
             return new RecordingEventPublisher();
         }
+
+        @Bean
+        @Primary
+        FakeStockClient fakeStockClient() {
+            return new FakeStockClient();
+        }
     }
 
     private final JsonMapper json = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
@@ -151,6 +165,10 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     private TargetService targets;
     @Autowired
     private RecordingEventPublisher events;
+    @Autowired
+    private MaterialUsageService materials;
+    @Autowired
+    private FakeStockClient stock;
 
     // ------------------------------------------------------------------------------------------------
     // Lo que hay que construir: los datos maestros de mto-configuration
@@ -1154,6 +1172,134 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     }
 
     /** Un equipo de construccion con el jefe y los cuatro linemen del ejemplo de mto-resources, en ese paquete. */
+    // ------------------------------------------------------------------------------------------------
+    // El material de un parte y su salida de mto-stock
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * El material se apunta en el borrador con la copia de como lo tiene el almacen, y no sale de el hasta que
+     * el parte se envia: entonces cada linea es una salida contra el proyecto del paquete (EP-id), con el
+     * codigo del parte como referencia y la propia linea como clave de idempotencia. Lo que ya salio no vuelve a
+     * pedirse.
+     */
+    @Test
+    void theMaterialOfAReportLeavesTheWarehouseOnceWhenItIsSubmitted() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            List<UUID> profiles = profilesWithFoundation(randomId(), ep, 1);
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
+            UUID material = UUID.randomUUID();
+            UUID warehouse = UUID.randomUUID();
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null));
+            add(report.id(), "SETTING_OUT", profiles.getFirst());
+
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(material, warehouse, new BigDecimal("12.500000"), " Macizo 1 "));
+
+            assertEquals(MaterialSyncStatus.PENDING, line.stockStatus());
+            assertEquals(List.of("HA-25", "Hormigon HA-25", "m3", "Macizo 1"),
+                    List.of(line.materialCode(), line.materialName(), line.unitOfMeasure(), line.notes()));
+            assertTrue(stock.outputs.isEmpty(), "Nothing leaves the warehouse while the report is a draft");
+            assertThrows(ReportRuleException.class, () -> materials.sync(report.id(), line.id()), "A draft does not sync");
+            assertEquals(1, reports.findById(report.id()).materials().size());
+            assertTrue(reports.findById(report.id()).version() > report.version(), "Touching its materials touches the report");
+
+            reports.submit(report.id());
+            materials.syncReport(report.id());
+
+            MaterialUsageResponse synced = reports.findById(report.id()).materials().getFirst();
+            assertEquals(MaterialSyncStatus.SYNCED, synced.stockStatus());
+            assertNotNull(synced.syncedAt());
+            assertEquals(List.of(new FakeStockClient.Output(material, warehouse, project, new BigDecimal("12.500000"), report.code(), "Macizo 1",
+                    "mto-production:material-usage:" + line.id())), stock.outputs);
+
+            materials.syncReport(report.id());
+            assertEquals(MaterialSyncStatus.SYNCED, materials.sync(report.id(), line.id()).stockStatus());
+            assertEquals(1, stock.outputs.size(), "What already left is not asked for again");
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /**
+     * Un almacen que no contesta deja la linea FAILED, y uno que dice que no, REJECTED con su codigo y su
+     * motivo; ninguno de los dos deshace el envio del parte, y la linea se reintenta con la misma clave. Un
+     * parte devuelto a borrador conserva lo que ya salio: esa linea no se quita.
+     */
+    @Test
+    void aWarehouseThatDoesNotAnswerOrSaysNoLeavesTheLineToRetryAndNeverUndoesTheReport() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            List<UUID> profiles = profilesWithFoundation(randomId(), ep, 1);
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null));
+            add(report.id(), "SETTING_OUT", profiles.getFirst());
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            MaterialUsageResponse spare = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+            materials.delete(report.id(), spare.id());
+
+            stock.next = new StockUnavailableException("mto-stock is unavailable");
+            reports.submit(report.id());
+            materials.syncReport(report.id());
+
+            DailyReportResponse submitted = reports.findById(report.id());
+            assertEquals(DailyReportStatus.SUBMITTED, submitted.status(), "The report is submitted all the same");
+            assertEquals(1, submitted.materials().size());
+            assertEquals(MaterialSyncStatus.FAILED, submitted.materials().getFirst().stockStatus());
+            assertTrue(submitted.materials().getFirst().stockError().contains("unavailable"));
+
+            stock.next = new StockRejectedException("Not enough stock: available 2, requested 10", 409, "STK-001", null);
+            MaterialUsageResponse rejected = materials.sync(report.id(), line.id());
+            assertEquals(MaterialSyncStatus.REJECTED, rejected.stockStatus());
+            assertEquals("STK-001", rejected.stockErrorCode());
+            assertEquals("Not enough stock: available 2, requested 10", rejected.stockError());
+            assertTrue(stock.outputs.isEmpty());
+
+            actAs("otro.jefe", SecurityRoles.PRODUCTION_WRITE);
+            constructionTeam(randomId(), "otro.jefe");
+            assertThrows(ScopeDeniedException.class, () -> materials.sync(report.id(), line.id()), "Only within the scope of whoever writes");
+
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            MaterialUsageResponse synced = materials.sync(report.id(), line.id());
+            assertEquals(MaterialSyncStatus.SYNCED, synced.stockStatus());
+            assertNull(synced.stockError());
+            assertNull(synced.stockErrorCode());
+            assertEquals("mto-production:material-usage:" + line.id(), stock.outputs.getFirst().idempotencyKey());
+            assertNull(stock.outputs.getFirst().projectId(), "A package without a project in the warehouse goes out without one");
+
+            actAsSupervisor();
+            reports.reject(report.id(), "Faltan los macizos");
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), line.id()), "Its material already left the warehouse");
+            assertThrows(NotFoundException.class, () -> materials.delete(report.id(), spare.id()));
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /** Con el almacen apagado en el despliegue la linea se apunta sin su copia y se queda pendiente, tambien tras enviar. */
+    @Test
+    void withTheWarehouseOffTheMaterialStaysPending() {
+        stock.reset(false);
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Lluvia"));
+        MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+        assertNull(line.materialCode());
+
+        reports.submit(report.id());
+        materials.syncReport(report.id());
+
+        assertEquals(MaterialSyncStatus.PENDING, materials.sync(report.id(), line.id()).stockStatus());
+        assertTrue(stock.outputs.isEmpty());
+    }
+
     private UUID constructionTeam(long executionPackageId) {
         return constructionTeam(executionPackageId, "equipo.jefe");
     }
@@ -1259,6 +1405,54 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     /** Un id que no choca con los de otros casos ni con los de otra ejecucion sobre la misma base. */
     private static long randomId() {
         return ThreadLocalRandom.current().nextLong(1_000_000_000L, Long.MAX_VALUE / 4);
+    }
+
+    /**
+     * El almacen simulado: apagado salvo que un caso lo encienda, apunta las salidas que se le piden y falla como
+     * se le diga la proxima vez.
+     */
+    static final class FakeStockClient implements StockClient {
+        record Output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
+                      String idempotencyKey) {
+        }
+
+        final List<Output> outputs = Collections.synchronizedList(new ArrayList<>());
+        final Map<String, UUID> projects = new java.util.concurrent.ConcurrentHashMap<>();
+        volatile boolean enabled;
+        volatile RuntimeException next;
+
+        void reset(boolean on) {
+            enabled = on;
+            next = null;
+            outputs.clear();
+            projects.clear();
+        }
+
+        @Override
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        @Override
+        public Optional<StockMaterial> findMaterialById(UUID materialId) {
+            return Optional.of(new StockMaterial(materialId, "HA-25", "Hormigon HA-25", "m3", true));
+        }
+
+        @Override
+        public Optional<UUID> findProjectIdByCode(String code) {
+            return Optional.ofNullable(projects.get(code));
+        }
+
+        @Override
+        public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
+                           String idempotencyKey) {
+            RuntimeException failure = next;
+            if (failure != null) {
+                next = null;
+                throw failure;
+            }
+            outputs.add(new Output(materialId, warehouseId, projectId, quantity, externalReference, notes, idempotencyKey));
+        }
     }
 
     /** El publicador que apunta en vez de escribir en el outbox. */

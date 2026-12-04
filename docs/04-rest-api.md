@@ -14,7 +14,7 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Actividades | `GET /activities` (el catálogo entero, en su orden), `GET /activities/{code}`, `PATCH /activities/{code}` (nombre, orden, peso, activa), `GET /activities/{code}/revisions` |
 | Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=`, `GET /wire-runs/{id}/revisions` |
 
-| Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
+| Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
 | Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks`, `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
 
@@ -23,6 +23,15 @@ Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
 `POST /daily-reports/{id}/entries` registra una actividad sobre varios elementos de una vez
 (`{"activityCode", "elementIds": [...]}`) o unos metros sobre un cantón (`{"activityCode", "wireRunId",
 "quantity"}`), y responde 201 con las líneas creadas; cada una puede traer un `warning`.
+
+`POST /daily-reports/{id}/materials` apunta en un borrador el material gastado (`{"materialId", "warehouseId",
+"quantity", "notes"}`, con los ids de `mto-stock`) y responde 201 con la línea, que trae la copia del
+material (`materialCode`, `materialName`, `unitOfMeasure`) y su `stockStatus`: `PENDING` hasta que el parte
+se envía. `POST .../submit` pide entonces la salida de cada línea y devuelve el parte con cómo fue cada una:
+`SYNCED`, `FAILED` (el almacén no contestó) o `REJECTED` (dijo que no; `stockErrorCode` y `stockError` traen
+su código y su motivo, por ejemplo `STK-001` sin existencias). El envío nunca falla por su material.
+`POST .../materials/{lineId}/sync` vuelve a pedir la salida de una línea de un parte enviado o aprobado y
+responde siempre 200 con la línea. Una línea cuyo material ya salió no se quita (409 `RPT-001`).
 
 ## Rutas y permisos
 

@@ -13,6 +13,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V3__create_outbox_message_table` | El outbox de los eventos propios |
 | `V4__create_starting_data` | `work_element`, la vista `track_execution_package`, `production_team`, `work_activity` (con sus 17 filas) y `wire_run`, con las gemelas `_aud` de las dos últimas |
 | `V5__create_daily_reports_and_progress` | `daily_report` (y su secuencia de códigos), `daily_report_person`, `progress_entry`, `activity_target`, sus gemelas `_aud`, y `progress_milestone` |
+| `V6__create_material_usage` | `material_usage` y su gemela `_aud`: el material gastado en un parte y cómo fue su salida del almacén |
 
 ## Tablas
 
@@ -25,11 +26,12 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `daily_report` | Un parte: equipo, fecha, turno, paquete, estado. Único `(team_id, report_date, shift)`; código `PR-000001` de `daily_report_code_seq` | La API | sí |
 | `daily_report_person` | Quién trabajó y cuántas horas, copiado del equipo. Único `(report_id, person_id)` | La API | sí |
 | `progress_entry` | Una línea: actividad + elemento **o** cantón + cantidad. `CHECK` de que es uno de los dos | La API | sí |
+| `material_usage` | El material gastado en un parte: ids de `mto-stock` (material, almacén, proyecto) sin clave ajena, una copia del código, el nombre y la unidad, la cantidad (`numeric(19,6)`) y `stock_status` | La API y el resultado de cada salida | sí |
 | `activity_target` | Inicio y fin previstos de una actividad en un paquete. Único `(execution_package_id, activity_id)` | La API | sí |
 | `progress_milestone` | Un hito alcanzado. Su clave `(scope, scope_id, activity_id)` es lo que hace que se publique una vez | SQL nativo, `on conflict do nothing` | no |
 
 Enumerados de PostgreSQL: `work_element_type`, `work_scope`, `work_applicability`, `daily_report_status`,
-`work_shift`.
+`work_shift`, `material_sync_status`.
 
 Lo que decide la base sobre el avance:
 

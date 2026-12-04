@@ -47,8 +47,10 @@ Tres capas bajo `com.alejandro.mtoproduction`, el mismo reparto que `mto-resourc
 - `infrastructure` — `persistence` (entidades, repositorios, Envers), `web` (controladores, merge-patch,
   el manejador de errores; `ProductionApiPaths`, las rutas en un solo sitio), `messaging/rabbitmq`
   (`MasterDataEventConsumer`, `ResourcesEventConsumer`), `messaging/outbox` (copia del de
-  `mto-configuration`, la misma que llevan los hermanos).
-- `configuration` — seguridad, `rabbitmq`, `messaging` (firma), `outbox`, `inbox`, `scheduling`, auditoría
+  `mto-configuration`, la misma que llevan los hermanos), `stock` (`RestClientStockClient`, una copia
+  reducida del de `mto-maintenance`, sin circuito).
+- `configuration` — seguridad, `rabbitmq`, `messaging` (firma), `outbox`, `inbox`, `scheduling`, `stock`
+  (`StockProperties`, `app.stock.*`, y el cliente con la cuenta de servicio `mto-production-svc`), auditoría
   JPA, OpenAPI, `Clock`.
 
 Las piezas comunes están copiadas de `mto-resources` con sus tests (`docs/01-architecture.md` dice cuáles):
@@ -83,6 +85,13 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **El orden de las actividades avisa, no bloquea**: la línea se guarda y su respuesta trae `warning`.
 - **Un hito se publica una vez**: lo decide la fila de `progress_milestone` (`on conflict do nothing`), y no
   se retira.
+- **`StockClient` es la única puerta a `mto-stock`, y nunca se llama con una transacción abierta.** El
+  material de un parte sale del almacén al enviarlo, después de confirmar el envío (`DailyReportController`
+  → `MaterialUsageService.syncReport`): cada paso es su transacción corta y entre ellas va la llamada. La
+  salida es idempotente por su línea (`mto-production:material-usage:<id>`) y su cuerpo no cambia entre
+  intentos (sin hora; el proyecto, guardado en la línea). Un almacén que no contesta (`FAILED`) o dice que
+  no (`REJECTED`) nunca falla el parte; lo que ya salió (`SYNCED`) no se quita ni se vuelve a pedir. Con
+  `app.stock.enabled=false` (los tests) el cliente es el `NoOpStockClient`.
 - **Quitar una línea de un parte es `production-write`**, no `production-delete`: su regla va antes que la
   del `DELETE` en la cadena.
 - **Los nombres y los `values` de cada evento viven en `ProductionEvents`** y en ningún otro sitio.
@@ -114,7 +123,9 @@ las reglas son de filas; cada caso crea lo suyo con ids aleatorios porque la bas
 ejemplos de los productores pasan por el manejador real hasta la fila; lo que solo decide la base se prueba
 con dos hilos a la vez, `runAtOnce`; quien escribe se fija con `actAs(usuario, roles)`),
 `MessagingContractExamplesTest` (un JSON por evento publicado), `DomainModelTest`,
-`JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`) y los tests propios del outbox bajo
+`JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`), `StockClientTest` (el contrato con
+`mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, un rechazo con su código y una caída; en
+`BusinessLayerTest` el almacén es un `FakeStockClient` `@Primary`, apagado salvo en sus casos) y los tests propios del outbox bajo
 `infrastructure/messaging/outbox`. `support/PostgreSQLTestContainer` levanta `postgres:17-alpine` o usa
 `TEST_DATABASE_URL`/`TEST_DATABASE_USERNAME`/`TEST_DATABASE_PASSWORD`; sin ninguna de las dos cosas el
 test se omite.

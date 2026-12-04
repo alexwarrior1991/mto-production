@@ -68,6 +68,26 @@ Reglas:
   Uno aprobado ya no cambia.
 - Cambiar las personas o las líneas de un parte sube su `version`.
 
+### Material (`material_usage`)
+
+El material gastado en un parte: un material de un almacén de `mto-stock`, por sus ids, y cuánto. Sin
+reservas: se apunta lo que se gastó.
+
+- Se apunta y se quita en un borrador. La línea guarda una copia del código, el nombre y la unidad del
+  material, pedida al almacén al apuntarla; si no contesta, se apunta sin ella.
+- **Nada sale del almacén hasta que el parte se envía.** Entonces cada línea es una salida de `mto-stock`
+  contra el proyecto del paquete (`EP-<id>`; sin proyecto allí, sale sin él), con el código del parte como
+  referencia externa y **la propia línea como clave de idempotencia**
+  (`mto-production:material-usage:<id>`): repetirla, o pedirla dos veces a la vez, no saca el material dos
+  veces. El proyecto se guarda en la línea en cuanto se encuentra, para que el cuerpo sea el mismo en cada
+  reintento.
+- **El almacén nunca falla el parte.** Las salidas se piden después de confirmar el envío, fuera de su
+  transacción: si `mto-stock` no contesta la línea queda `FAILED`, y si dice que no, `REJECTED` con su código
+  y su motivo. Se reintenta con `sync`, dentro del ámbito de quien escribe. Con `app.stock.enabled=false`
+  las líneas se quedan `PENDING`.
+- Lo que ya salió (`SYNCED`) no cambia ni se quita, tampoco en un parte devuelto a borrador: el material
+  salió del almacén. Al volver a enviarlo solo se piden las líneas que faltan.
+
 ## Avance
 
 No se guarda: se calcula (`ProgressQueryRepository`). Cuenta lo de partes **enviados y aprobados**.

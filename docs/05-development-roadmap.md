@@ -17,15 +17,19 @@
   cantón con su fila bloqueada); el ámbito por equipo (`ProductionScope`, 403 `SCP-403`); el avance
   calculado por actividad, vía y equipo, con la tira de una vía; los objetivos y lo previsto; y los eventos
   propios (`daily-report.*`, `milestone.reached`) con sus ejemplos.
+- **Fase 3, web.** Las pantallas en `mto-frontend` y `mto-backoffice`, con las mismas rutas (`produccion/*`)
+  y las mismas reglas: el panel de avance, la tira de una vía, los partes, los cantones, la planificación, los
+  rendimientos y el catálogo de actividades.
+- **Fase 4, material.** Las líneas de material de un parte (`material_usage`, `V6`) y su salida de
+  `mto-stock` al enviarlo: idempotente por su línea, contra el proyecto `EP-<id>` del paquete, con la cuenta
+  de servicio `mto-production-svc`. Un almacén que no contesta o dice que no deja la línea para reintentar
+  (`POST .../materials/{lineId}/sync`) y nunca deshace el envío del parte.
 
 ## Siguiente
 
 - **Revisar el catálogo y la propuesta de cantones con la documentación de diseño de la catenaria** (OCS
   preliminary design, procedimientos de montaje), cuando esté accesible: qué códigos de anclaje delimitan un
   cantón y si falta o sobra alguna actividad.
-- **Fase 3, web.** Las pantallas en `mto-frontend` y `mto-backoffice`, con las mismas rutas
-  (`produccion/*`) y las mismas reglas.
-- **Fase 4, material.** Las líneas de material del parte y su salida idempotente en `mto-stock`.
 - **Fase 5, avisos.** `mto-production` como fuente de `mto-notification`, y el e2e.
 
 ## Fuera, a propósito

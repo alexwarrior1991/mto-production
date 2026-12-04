@@ -39,6 +39,7 @@ import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportPersonRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProductionTeamRepository;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.MaterialUsageRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressEntryRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressQueryRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WireRunRepository;
@@ -89,6 +90,7 @@ class DailyReportServiceImpl implements DailyReportService {
     private final DailyReportRepository repository;
     private final DailyReportPersonRepository personRepository;
     private final ProgressEntryRepository entryRepository;
+    private final MaterialUsageRepository materialRepository;
     private final ProductionTeamRepository teamRepository;
     private final WorkActivityRepository activityRepository;
     private final WorkElementRepository elementRepository;
@@ -509,6 +511,7 @@ class DailyReportServiceImpl implements DailyReportService {
                 people.stream().map(person -> new ReportPersonResponse(person.getPersonId(), person.getPersonCode(), person.getFullName(),
                         person.getUsername(), person.getRole(), person.getHours())).toList(),
                 hours(people), entries.stream().map(entry -> toResponse(entry, null)).toList(),
+                materialRepository.findByReport(report.getId()).stream().map(MaterialUsageServiceImpl::toResponse).toList(),
                 report.getSubmittedAt(), report.getSubmittedBy(), report.getApprovedAt(), report.getApprovedBy(), report.getRejectedAt(),
                 report.getRejectedBy(), report.getRejectionReason(), report.getVersion(), auditableMapper.toAuditMetadata(report));
     }

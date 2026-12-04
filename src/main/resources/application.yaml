@@ -35,6 +35,21 @@ spring:
       resourceserver:
         jwt:
           issuer-uri: ${KEYCLOAK_ISSUER_URI:http://auth.mto.local:8082/realms/mto}
+      client:
+        provider:
+          keycloak:
+            # El endpoint de token y no issuer-uri, a proposito: el descubrimiento por issuer es una llamada
+            # HTTP al crear el bean, y con ella la aplicacion no arrancaria sin Keycloak.
+            token-uri: ${KEYCLOAK_TOKEN_URI:http://auth.mto.local:8082/realms/mto/protocol/openid-connect/token}
+        registration:
+          # La cuenta de servicio de esta aplicacion, con la que da salida en mto-stock al material de un
+          # parte. Con app.stock.enabled=false nadie pide un token y la aplicacion arranca sin secreto.
+          mto-services:
+            provider: keycloak
+            client-id: ${KEYCLOAK_SERVICE_CLIENT_ID:mto-production-svc}
+            client-secret: ${KEYCLOAK_SERVICE_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
 
   # Historial de cambios (Hibernate Envers), como en mto-maintenance.
   jpa:
@@ -132,6 +147,16 @@ springdoc:
   show-actuator: ${SPRINGDOC_SHOW_ACTUATOR:false}
 
 app:
+  # mto-stock: al enviar un parte, cada linea de material es una salida del almacen contra el proyecto de
+  # su paquete (EP-<id>), idempotente por su linea. Con enabled=false el cliente es un NoOp y las lineas se
+  # quedan PENDING: es lo que usan los tests.
+  stock:
+    enabled: ${APP_STOCK_ENABLED:true}
+    base-url: ${MTO_STOCK_URL:http://localhost:8080}
+    client-registration-id: mto-services
+    connect-timeout: ${APP_STOCK_CONNECT_TIMEOUT:2s}
+    # Por debajo de los 15 s del gateway: enviar un parte espera a sus salidas.
+    read-timeout: ${APP_STOCK_READ_TIMEOUT:8s}
   security:
     client-id: ${KEYCLOAK_CLIENT_ID:mto-production-api}
     principal-claim: preferred_username

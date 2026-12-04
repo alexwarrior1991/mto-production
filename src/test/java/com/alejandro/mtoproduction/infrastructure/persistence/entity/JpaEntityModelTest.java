@@ -23,7 +23,7 @@ class JpaEntityModelTest {
     @Test
     void theEntitiesWrittenThroughTheApiAreAudited() {
         for (Class<?> type : List.of(WorkActivity.class, WireRun.class, DailyReport.class, DailyReportPerson.class, ProgressEntry.class,
-                ActivityTarget.class)) {
+                ActivityTarget.class, MaterialUsage.class)) {
             assertTrue(type.isAnnotationPresent(Audited.class), type.getSimpleName());
         }
     }
