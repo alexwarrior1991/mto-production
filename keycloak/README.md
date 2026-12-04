@@ -54,4 +54,7 @@ token de la persona.
 Tener `production-write` no basta para escribir cualquier parte: quien figura (por su nombre de usuario)
 en algún equipo de construcción de `mto-resources` solo escribe los partes de sus equipos (403 `SCP-403`
 fuera). Quien no figura en ninguno, o lleva `production-supervise`, no tiene límite. Los perfiles de puesto
-(`mto-position-*`) viven en `mto-platform/keycloak/mto-positions-cross-service.json`.
+(`mto-position-*`) viven en `mto-platform/keycloak/mto-positions-cross-service.json`: todos leen el avance, el
+jefe de equipo escribe partes, el supervisor y el jefe de supervisores además supervisan, y el jefe de
+construcción (`mto-position-chief-construction`, usuario de desarrollo `construccion.jefe`) lleva los cuatro
+permisos de producción.

@@ -35,15 +35,20 @@
   en taller, los equipos de compensación (solo donde se ancla la catenaria, `WITH_TENSIONING`) y el repaso de
   ménsulas (`V7`, `V8`); «macizo de anclaje» aplica solo donde hay macizo; y la propuesta de cantones sabe qué
   anclajes delimitan uno, que dos consecutivos se solapan y que ninguno pasa de 1.400 m.
+- **Fase 6, el cierre.** El perfil de puesto `mto-position-chief-construction` en `mto-platform` (los cuatro
+  permisos de producción, el personal y la flota, y la lectura de infraestructura y almacén; usuario de
+  desarrollo `construccion.jefe`): `mto-resources` lo espera de la categoría `CHIEF_CONSTRUCTION` en su informe de
+  puestos y perfiles, y `mto-notification` le avisa de lo mismo que a `mto-production-manager`. Y el e2e de
+  Playwright (`mto-frontend/e2e/production.spec.js`): una vía con sus perfiles y un equipo de construcción que
+  llegan por evento, el cantón propuesto y dado de alta, un parte con avance y material enviado y aprobado, la
+  salida en `mto-stock`, y el avance en el panel y en la tira de las dos aplicaciones.
 
 ## Siguiente
 
-- **El e2e de Playwright** (`mto-frontend/e2e/`, que recorre las dos aplicaciones): republicar los perfiles de una
-  vía, crear un equipo de construcción en Recursos, registrar un parte con avance y material, enviarlo y
-  aprobarlo, y ver el avance en el panel y en la tira. Espera a que la imagen de este servicio esté publicada:
-  `mto-platform/scripts/e2e.sh` usa la publicada de cada hermano.
-- **El perfil de puesto `mto-position-chief-construction`** en `mto-platform`, con su categoría en el informe
-  de puestos y perfiles de `mto-resources`.
+- **Correr el e2e en el CI.** `mto-platform/scripts/e2e.sh` usa la imagen publicada de cada hermano, y la de este
+  servicio no existe hasta que su rama llegue a `master`: el spec está escrito y pasa el lint, pero no se ha
+  ejecutado contra la plataforma. Orden de mezcla: primero este repositorio (publica su imagen), después
+  `mto-platform` y los demás.
 
 ## Fuera, a propósito
 
