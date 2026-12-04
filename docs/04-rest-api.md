@@ -2,8 +2,20 @@
 
 Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/swagger-ui.html` (`dev`).
 
-> Estado: las rutas y sus permisos están fijados en la cadena de seguridad (`SecurityConfiguration`,
-> `ApiAuthorizationRulesTest`); los controladores llegan con las fases 1 y 2.
+> Estado: elementos, equipos, actividades y cantones están hechos. Las rutas de los partes, el avance y los
+> objetivos tienen su permiso fijado en la cadena (`SecurityConfiguration`, `ApiAuthorizationRulesTest`) y
+> sus controladores llegan con la fase 2.
+
+## Recursos
+
+| Recurso | Rutas |
+|---|---|
+| Elementos | `GET /elements` (paginado: `search`, `type`, `trackId`, `executionPackageId`, `enabled`; por defecto en el orden físico de su vía), `GET /elements/{id}` |
+| Equipos | `GET /teams` (la lista entera: `active`, `executionPackageId`), `GET /teams/{id}` |
+| Actividades | `GET /activities` (el catálogo entero, en su orden), `GET /activities/{code}`, `PATCH /activities/{code}` (nombre, orden, peso, activa), `GET /activities/{code}/revisions` |
+| Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=`, `GET /wire-runs/{id}/revisions` |
+
+Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
 
 ## Rutas y permisos
 

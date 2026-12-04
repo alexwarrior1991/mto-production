@@ -13,6 +13,8 @@ public final class ProductionApiPaths {
     public static final String WIRE_RUNS = BASE + "/wire-runs";
     public static final String ACTIVITIES = BASE + "/activities";
     public static final String TARGETS = BASE + "/targets";
+    /** Los cantones que saldrian de los anclajes de una via: una lectura, no guarda nada. */
+    public static final String WIRE_RUN_PROPOSALS = WIRE_RUNS + "/proposals";
     /** Lo que hay que construir, tal como llego de mto-configuration. Solo lectura. */
     public static final String ELEMENTS = BASE + "/elements";
     /** Los equipos de construccion, tal como llegaron de mto-resources. Solo lectura. */

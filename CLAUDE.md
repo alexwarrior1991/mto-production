@@ -64,7 +64,13 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   repite entre perfil, ménsula, seccionador y aislador.
 - **Las ménsulas se siguen por su propio evento**: una ménsula cambiada no vuelve a publicar su perfil. El
   evento del perfil da de alta las que lista, que es lo que trae el republicado.
-- **Solo los equipos `CONSTRUCTION`** de `mto-resources` se guardan; los de mantenimiento se ignoran.
+- **Solo los equipos `CONSTRUCTION`** de `mto-resources` se guardan; los de mantenimiento se ignoran, y uno
+  que deja de ser de construcción se desactiva. Sus personas van en `jsonb` y `usernames` es de lo que sale
+  el ámbito.
+- **El paquete de una vía lo dicen sus perfiles** (la vista `track_execution_package`): un cantón, un
+  seccionador y un aislador no lo traen. El perfil lo propaga a los seccionadores y aisladores de su vía.
+- **El `code`, el `scope` y la `applicability` de una actividad no cambian nunca** (`updatable = false`): lo
+  ya registrado se mide con ellos. Por la API solo cambian su nombre, su orden, su peso y si está activa.
 - **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
 - **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
   (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
@@ -91,7 +97,11 @@ Una clase por capa; se añaden métodos, no clases: `MtoProductionApplicationTes
 Tomcat contra un PostgreSQL real, los hilos virtuales y que un `@Scheduled` bloqueado no para a los demás),
 `ApiAuthorizationRulesTest` (controladores sonda en las rutas reales), `SecurityLayerTest`,
 `MessagingLayerTest` (los dos consumidores, la topología y los ejemplos de los productores copiados en
-`src/test/resources/contracts/`), `JpaEntityModelTest` (qué se audita) y los tests propios del outbox bajo
+`src/test/resources/contracts/`), `BusinessLayerTest` (los servicios y los manejadores **contra un
+PostgreSQL real** con el contexto entero y un `RecordingEventPublisher` `@Primary`, como en `mto-resources`:
+las reglas son de filas; cada caso crea lo suyo con ids aleatorios porque la base se comparte, y los
+ejemplos de los productores pasan por el manejador real hasta la fila), `DomainModelTest`,
+`JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`) y los tests propios del outbox bajo
 `infrastructure/messaging/outbox`. `support/PostgreSQLTestContainer` levanta `postgres:17-alpine` o usa
 `TEST_DATABASE_URL`/`TEST_DATABASE_USERNAME`/`TEST_DATABASE_PASSWORD`; sin ninguna de las dos cosas el
 test se omite.

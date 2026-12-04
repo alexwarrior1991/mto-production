@@ -68,7 +68,8 @@ class ApiAuthorizationRulesTest {
     @Test
     void readingNeedsProductionReadAndNothingElseImpliesIt() throws Exception {
         for (String path : new String[]{"/progress", "/progress/tracks", "/progress/teams", "/tracks/52/progress", "/daily-reports",
-                "/daily-reports/1/revisions", "/wire-runs", "/activities", "/targets", "/elements", "/teams"}) {
+                "/daily-reports/1/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/EARTHING/revisions", "/targets",
+                "/elements", "/teams"}) {
             expect(get(API + path), 200, READ);
         }
         expect(get(API + "/progress"), 403, WRITE, SUPERVISE, DELETE);
@@ -100,7 +101,7 @@ class ApiAuthorizationRulesTest {
     @Test
     void wireRunsActivitiesAndTargetsAreOfWhoeverSupervises() throws Exception {
         for (MockHttpServletRequestBuilder request : new MockHttpServletRequestBuilder[]{post(API + "/wire-runs"),
-                patch(API + "/wire-runs/1"), post(API + "/wire-runs/propose"), patch(API + "/activities/FOUNDATION_CONCRETE"),
+                patch(API + "/wire-runs/1"), patch(API + "/activities/FOUNDATION_CONCRETE"),
                 put(API + "/targets/5/FOUNDATION_CONCRETE")}) {
             expect(request, 200, SUPERVISE, WRITE);
         }
@@ -156,13 +157,14 @@ class ApiAuthorizationRulesTest {
     static class Probes {
 
         @GetMapping({"/progress", "/progress/tracks", "/progress/teams", "/tracks/{id}/progress", "/daily-reports",
-                "/daily-reports/{id}/revisions", "/wire-runs", "/activities", "/targets", "/elements", "/teams"})
+                "/daily-reports/{id}/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/{id}/revisions",
+                "/targets", "/elements", "/teams"})
         String read() {
             return "ok";
         }
 
         @PostMapping({"/daily-reports", "/daily-reports/{id}/entries", "/daily-reports/{id}/materials", "/daily-reports/{id}/submit",
-                "/daily-reports/{id}/approve", "/daily-reports/{id}/reject", "/wire-runs", "/wire-runs/propose", "/elements", "/teams",
+                "/daily-reports/{id}/approve", "/daily-reports/{id}/reject", "/wire-runs", "/elements", "/teams",
                 "/undeclared"})
         String create() {
             return "ok";

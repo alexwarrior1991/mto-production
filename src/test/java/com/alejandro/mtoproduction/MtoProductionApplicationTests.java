@@ -4,7 +4,12 @@ import com.alejandro.mtoproduction.application.service.DomainEventPublisher;
 import com.alejandro.mtoproduction.application.service.EntityAuditService;
 import com.alejandro.mtoproduction.application.service.InboxMessageService;
 import com.alejandro.mtoproduction.application.service.InboxPurgeService;
+import com.alejandro.mtoproduction.application.service.ActivityService;
+import com.alejandro.mtoproduction.application.service.IncomingEventHandler;
 import com.alejandro.mtoproduction.application.service.IncomingEventProcessor;
+import com.alejandro.mtoproduction.application.service.TeamService;
+import com.alejandro.mtoproduction.application.service.WireRunService;
+import com.alejandro.mtoproduction.application.service.WorkElementService;
 import com.alejandro.mtoproduction.configuration.scheduling.SchedulingConfiguration;
 import com.alejandro.mtoproduction.support.PostgreSQLTestContainer;
 import jakarta.servlet.Filter;
@@ -35,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,6 +80,9 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
     @Autowired
     private ApplicationContext context;
 
+    @Autowired
+    private List<IncomingEventHandler> handlers;
+
     @LocalServerPort
     private int port;
 
@@ -81,9 +90,14 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
     void everyBusinessServiceIsABean() {
         assertNotNull(context.getBean(SchedulingConfiguration.class), "The pool of the @Scheduled jobs");
         for (Class<?> type : List.of(DomainEventPublisher.class, InboxMessageService.class, InboxPurgeService.class,
-                IncomingEventProcessor.class, EntityAuditService.class)) {
+                IncomingEventProcessor.class, EntityAuditService.class, WorkElementService.class, TeamService.class,
+                ActivityService.class, WireRunService.class)) {
             assertNotNull(context.getBean(type), type.getSimpleName());
         }
+        // De que sale que hay que construir y quien lo construye.
+        assertEquals(Set.of("mto-configuration:profile", "mto-configuration:cantilever", "mto-configuration:disconnector",
+                        "mto-configuration:section-insulator", "mto-configuration:track", "mto-resources:team"),
+                handlers.stream().map(handler -> handler.sourceService() + ":" + handler.entityName()).collect(Collectors.toSet()));
     }
 
     @Test

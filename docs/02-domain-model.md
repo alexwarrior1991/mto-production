@@ -1,7 +1,7 @@
 # Modelo de dominio
 
-> Estado: diseño aprobado. Las entidades llegan con las fases 1 y 2 (`05-development-roadmap.md`); este
-> documento se completa con cada una.
+> Estado: elementos, equipos, actividades y cantones están hechos (fase 1). El parte diario, el avance y el
+> ámbito son diseño aprobado y llegan con la fase 2 (`05-development-roadmap.md`).
 
 ## Elemento (`work_element`)
 
@@ -11,7 +11,19 @@ escriben los manejadores de datos maestros, con SQL nativo y la marca de secuenc
 De un perfil se guarda lo que decide qué actividades le aplican: si tiene cimentación, anclaje y pórtico.
 
 Un elemento borrado en el origen se desactiva y deja de contar en el total; lo ya registrado sobre él no
-se borra.
+se borra. Una vía borrada desactiva todo lo suyo de una vez.
+
+Lo que cada tipo sabe y de dónde lo saca:
+
+| Tipo | Código | Vía, kp y orden | Paquete (EP) |
+|---|---|---|---|
+| `PROFILE` | su `profileId` | los suyos | el de su vía, en su evento |
+| `CANTILEVER` | el tipo de ménsula (`#id` mientras solo se ha visto listada en su perfil) | los de su perfil, que se los propaga | el de su perfil |
+| `DISCONNECTOR` | su nombre | los del poste, salvo que traiga los suyos | el de su vía, que dicen los perfiles |
+| `SECTION_INSULATOR` | su nombre | los suyos | el de su vía, que dicen los perfiles |
+
+A qué paquete pertenece una vía lo dicen sus perfiles (la vista `track_execution_package`): un cantón, un
+seccionador sin poste y un aislador solo saben su vía.
 
 ## Actividad (`work_activity`)
 
@@ -21,7 +33,14 @@ El catálogo de `00-project-overview.md`. Cada una dice sobre qué se mide (`sco
 ## Cantón (`wire_run`)
 
 El tramo de hilo entre dos anclajes de una vía: `code`, vía, kp inicial y final y longitud. Sobre él se
-miden en metros el tendido, el pendolado, la regulación y la verificación, con parciales.
+miden en metros el tendido, el pendolado, la regulación y la verificación, con parciales. Sin longitud
+dicha vale la distancia entre sus dos kp; el hilo real la corrige. Su código es único en su vía.
+
+`GET /wire-runs/proposals?trackId=` propone los de una vía (`WireRunPlanner`): uno entre cada dos perfiles
+con anclaje consecutivos, en el orden físico de la vía, numerados `C-01`, `C-02`... Con `anchorageCode`
+solo cuentan los perfiles cuyos códigos de anclaje lo contienen (por ejemplo `AnMC`, para dejar fuera los
+anclajes de feeder). No guarda nada: se revisan y se dan de alta. La longitud de diseño de cada cantón no
+está en ningún servicio.
 
 ## Parte diario (`daily_report`)
 

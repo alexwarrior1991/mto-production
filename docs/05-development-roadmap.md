@@ -7,14 +7,17 @@
   outbox), los dos consumidores con su topología (datos maestros de `mto-configuration`, equipos de
   `mto-resources`) sin manejadores todavía, el exchange propio, los permisos y su cadena, los ficheros de
   Keycloak, Docker, compose y CI.
+- **Fase 1, datos de partida** (`V4`). `work_element` (perfiles, ménsulas, seccionadores, aisladores) y
+  `production_team` con su dotación, alimentados por sus manejadores con la marca de secuencia dentro de la
+  sentencia; el catálogo `work_activity` sembrado con las 17 actividades y editable por su código; los
+  cantones (`wire_run`) con su propuesta desde los anclajes de la vía. Lectura de elementos y equipos.
 
 ## Siguiente
 
-- **Fase 1, datos de partida.** `work_element` (perfiles, ménsulas, seccionadores, aisladores) y
-  `production_team` con su dotación, alimentados por sus manejadores con marca de secuencia; el ámbito por
-  equipo (`ProductionScope`); el catálogo `work_activity` sembrado; los cantones (`wire_run`) con su
-  propuesta desde los anclajes. El catálogo se revisa aquí con la documentación de diseño de la catenaria.
-- **Fase 2, partes y avance.** El parte diario con sus personas y sus líneas de avance, sus estados, las
+- **Revisar el catálogo y la propuesta de cantones con la documentación de diseño de la catenaria** (OCS
+  preliminary design, procedimientos de montaje), cuando esté accesible: qué códigos de anclaje delimitan un
+  cantón y si falta o sobra alguna actividad.
+- **Fase 2, partes y avance.** El ámbito por equipo (`ProductionScope`) y el parte diario con sus personas y sus líneas de avance, sus estados, las
   reglas que decide la base (una vez por actividad, los metros de un cantón), las consultas de avance por
   actividad, vía y equipo, los objetivos y los eventos propios con sus ejemplos.
 - **Fase 3, web.** Las pantallas en `mto-frontend` y `mto-backoffice`, con las mismas rutas

@@ -1,0 +1,19 @@
+package com.alejandro.mtoproduction.application.dto.wirerun;
+
+import java.math.BigDecimal;
+
+/**
+ * Un canton propuesto para una via: el tramo entre dos perfiles con anclaje consecutivos. No esta guardado:
+ * se revisa y se da de alta. {@code exists} dice que ya hay un canton con esos mismos kp.
+ */
+public record WireRunProposal(
+        String code,
+        Long trackId,
+        BigDecimal startKp,
+        BigDecimal endKp,
+        BigDecimal lengthM,
+        String startProfile,
+        String endProfile,
+        boolean exists
+) {
+}
