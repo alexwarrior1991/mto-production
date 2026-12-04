@@ -21,11 +21,11 @@ final class BusinessErrorCodeResolver {
             Map.entry("Daily report", "RPT"),
             Map.entry("Progress entry", "PRG"),
             Map.entry("Wire run", "WRN"),
-            Map.entry("Activity", "ACT"),
+            Map.entry("Activity", "WAC"),
             Map.entry("Activity target", "TGT"),
             Map.entry("Work element", "ELM"),
-            Map.entry("Team", "TEA"),
-            Map.entry("Material usage", "MAT")
+            Map.entry("Team", "PTM"),
+            Map.entry("Material usage", "PMU")
     );
 
     private BusinessErrorCodeResolver() {
