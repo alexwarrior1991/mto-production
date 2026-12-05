@@ -34,10 +34,12 @@ public class ProgressController {
         return ResponseEntity.ok(progressService.summary(executionPackageId));
     }
 
-    @Operation(summary = "Progress by track")
+    @Operation(summary = "Progress by track", description = "Every track with something to build; with stationId, only the tracks that "
+            + "run through that station (those with a profile in it), which is how the production map shows the tracks of a station together.")
     @GetMapping(ProductionApiPaths.PROGRESS + "/tracks")
-    public ResponseEntity<List<TrackProgressSummaryResponse>> byTrack(@RequestParam(required = false) Long executionPackageId) {
-        return ResponseEntity.ok(progressService.byTrack(executionPackageId));
+    public ResponseEntity<List<TrackProgressSummaryResponse>> byTrack(@RequestParam(required = false) Long executionPackageId,
+                                                                      @RequestParam(required = false) Long stationId) {
+        return ResponseEntity.ok(progressService.byTrack(executionPackageId, stationId));
     }
 
     @Operation(summary = "Performance by team", description = "What each team did of each activity between two dates, both included: "

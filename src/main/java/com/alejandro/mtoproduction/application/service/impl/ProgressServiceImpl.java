@@ -110,6 +110,17 @@ class ProgressServiceImpl implements ProgressService {
 
     @Override
     @Transactional(readOnly = true)
+    public List<TrackProgressSummaryResponse> byTrack(Long executionPackageId, Long stationId) {
+        List<TrackProgressSummaryResponse> all = byTrack(executionPackageId);
+        if (stationId == null) {
+            return all;
+        }
+        java.util.Set<Long> ofStation = new java.util.HashSet<>(elementRepository.findTrackIdsOfStation(stationId));
+        return all.stream().filter(track -> ofStation.contains(track.trackId())).toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<TrackProgressSummaryResponse> byTrack(Long executionPackageId) {
         Map<UUID, WorkActivity> activities = activeActivities().stream().collect(Collectors.toMap(WorkActivity::getId, Function.identity(),
                 (first, second) -> first, LinkedHashMap::new));

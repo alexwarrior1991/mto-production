@@ -18,6 +18,9 @@ public interface ProgressService {
     /** Por via. */
     List<TrackProgressSummaryResponse> byTrack(Long executionPackageId);
 
+    /** Por via, solo las que pasan por una estacion (las que tienen en ella algun perfil); sin estacion, todas. */
+    List<TrackProgressSummaryResponse> byTrack(Long executionPackageId, Long stationId);
+
     /** La tira de una via: cada elemento con el estado de cada actividad, y sus cantones. */
     TrackProgressResponse track(Long trackId);
 

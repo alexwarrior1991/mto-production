@@ -1317,6 +1317,17 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(3, shorter.poles().size());
         assertEquals(2, shorter.spans().size());
 
+        // Las vias de una estacion: las que tienen en ella algun perfil.
+        long station = randomId();
+        long other = randomId();
+        long inStation = randomId();
+        Map<String, Object> values = profileValues(inStation, "Q-1", other, ep, "10", 1, Map.of());
+        ((Map<String, Object>) values.get("track")).put("stationIds", List.of(station));
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(inStation), "updated", values), null);
+        assertEquals(List.of(other), progress.byTrack(ep, station).stream().map(TrackProgressSummaryResponse::trackId).toList());
+        assertTrue(progress.byTrack(ep, null).stream().map(TrackProgressSummaryResponse::trackId).toList().containsAll(List.of(track, other)));
+        assertTrue(progress.byTrack(ep, randomId()).isEmpty());
+
         TrackMapResponse empty = progress.map(randomId());
         assertNull(empty.ratio(), "Nothing to build");
         assertTrue(empty.poles().isEmpty() && empty.spans().isEmpty() && empty.devices().isEmpty() && empty.wireRuns().isEmpty()
