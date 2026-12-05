@@ -413,6 +413,20 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         bare.put("track", null);
         handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(orphan), "deleted", bare), 14L);
         assertFalse(element(WorkElementType.PROFILE, orphan).isEnabled());
+
+        // El borrado de uno que nunca se vio deja su lapida: un alta mas vieja que llegue despues no lo da de alta.
+        long unseen = randomId();
+        Map<String, Object> onlyId = new HashMap<>();
+        onlyId.put("id", unseen);
+        onlyId.put("track", null);
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(unseen), "deleted", onlyId), 20L);
+        assertFalse(element(WorkElementType.PROFILE, unseen).isEnabled());
+        handle(CONFIGURATION, profile(unseen, "P-LATE", track, 9L, "130", 3, Map.of()), 19L);
+        assertFalse(element(WorkElementType.PROFILE, unseen).isEnabled(), "An older create does not bring it in");
+        handle(CONFIGURATION, profile(unseen, "P-LATE", track, 9L, "130", 3, Map.of()), 21L);
+        WorkElement recreated = element(WorkElementType.PROFILE, unseen);
+        assertTrue(recreated.isEnabled(), "A newer one does");
+        assertEquals("P-LATE", recreated.getCode());
     }
 
     @Test
@@ -828,6 +842,21 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         reports.deleteEntry(one, entry);
         assertEquals(1, add(other, "SETTING_OUT", profiles.getFirst()).size());
         assertThrows(NotFoundException.class, () -> reports.deleteEntry(one, entry));
+    }
+
+    /** Lo que dos peticiones a la vez dejan pasar hasta el indice unico se dice con el codigo de su regla. */
+    @Test
+    void aUniqueIndexHitInARaceIsSaidWithTheCodeOfItsRule() {
+        var handler = new com.alejandro.mtoproduction.infrastructure.web.exception.GlobalExceptionHandler();
+        var request = new org.springframework.mock.web.MockHttpServletRequest("POST", "/api/v1/production/daily-reports/x/entries");
+        java.util.function.Function<String, String> codeOf = constraint -> handler.handleDataIntegrity(
+                new org.springframework.dao.DataIntegrityViolationException("could not execute statement",
+                        new RuntimeException("duplicate key value violates unique constraint \"" + constraint + "\"")), request)
+                .getBody().errorCode();
+
+        assertEquals("PRG-001", codeOf.apply("uq_progress_entry_activity_element"));
+        assertEquals("RPT-001", codeOf.apply("uq_daily_report_team_date_shift"));
+        assertEquals("APP-409", codeOf.apply("uq_daily_report_person"));
     }
 
     /** Los metros de un canton admiten parciales y no pasan de su longitud, tampoco con dos partes a la vez. */

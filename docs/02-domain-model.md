@@ -11,7 +11,9 @@ escriben los manejadores de datos maestros, con SQL nativo y la marca de secuenc
 De un perfil se guarda lo que decide qué actividades le aplican: si tiene cimentación, anclaje y pórtico.
 
 Un elemento borrado en el origen se desactiva y deja de contar en el total; lo ya registrado sobre él no
-se borra. Una vía borrada desactiva todo lo suyo de una vez.
+se borra. Una vía borrada desactiva todo lo suyo de una vez. El borrado de un elemento que nunca llegó deja
+su lápida (una fila desactivada con `#id` por código y su marca de secuencia): un alta más vieja que llegue
+después, por ejemplo reprocesada desde la DLQ, no lo da de alta.
 
 Lo que cada tipo sabe y de dónde lo saca:
 
