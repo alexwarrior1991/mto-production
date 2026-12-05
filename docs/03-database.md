@@ -16,6 +16,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V6__create_material_usage` | `material_usage` y su gemela `_aud`: el material gastado en un parte y cómo fue su salida del almacén |
 | `V7__add_tensioning_applicability` | El valor `WITH_TENSIONING` de `work_applicability` |
 | `V8__align_activities_with_assembly_procedures` | Tres actividades (ménsulas en taller, equipos de compensación, repaso de ménsulas) y dos nombres, como las instrucciones de montaje |
+| `V9__add_stage_to_work_activity` | El tipo `work_stage` y la columna `stage` de `work_activity` (y de su gemela `_aud`), con el `CHECK` que la liga a su `scope` |
 
 ## Tablas
 

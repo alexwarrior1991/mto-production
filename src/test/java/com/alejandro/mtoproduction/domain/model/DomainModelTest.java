@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -127,6 +128,43 @@ class DomainModelTest {
         assertNull(PlannedProgress.fraction(BigDecimal.ZERO, BigDecimal.ZERO), "Nothing to do");
         assertEquals(0, new BigDecimal("0.3333").compareTo(PlannedProgress.fraction(BigDecimal.ONE, new BigDecimal("3"))));
         assertEquals(0, BigDecimal.ONE.compareTo(PlannedProgress.fraction(new BigDecimal("5"), new BigDecimal("4"))), "Never over the whole");
+    }
+
+    @Test
+    void aKpFallsOnTheAxisOfThePolesBetweenItsTwoNeighbours() {
+        List<BigDecimal> poles = Arrays.asList(new BigDecimal("100"), new BigDecimal("150"), null, new BigDecimal("250"));
+
+        assertEquals(0, BigDecimal.ONE.compareTo(TrackMapLayout.position(poles, new BigDecimal("150.000"))), "On a pole");
+        assertEquals(0, new BigDecimal("0.5").compareTo(TrackMapLayout.position(poles, new BigDecimal("125"))));
+        assertEquals(0, new BigDecimal("2").compareTo(TrackMapLayout.position(poles, new BigDecimal("200"))),
+                "A pole without kp delimits nothing: half way between the second and the fourth");
+        assertEquals(0, new BigDecimal("-0.5").compareTo(TrackMapLayout.position(poles, new BigDecimal("20"))), "Before the first: half a span out");
+        assertEquals(0, new BigDecimal("3.5").compareTo(TrackMapLayout.position(poles, new BigDecimal("900"))));
+        assertNull(TrackMapLayout.position(poles, null));
+        assertNull(TrackMapLayout.position(List.of(), BigDecimal.TEN), "Without poles there is no axis");
+        // Una via kilometrada hacia atras se lee igual.
+        assertEquals(0, new BigDecimal("0.2").compareTo(
+                TrackMapLayout.position(List.of(new BigDecimal("300"), new BigDecimal("200")), new BigDecimal("280"))));
+    }
+
+    @Test
+    void wireRunsThatOverlapGoInDifferentLanesAndAStateIsTheWorstOfItsParts() {
+        List<Integer> lanes = TrackMapLayout.lanes(List.of(span("0", "2"), span("1.8", "4"), span("4", "6"), span("5", "7"),
+                new BigDecimal[]{null, null}));
+
+        assertEquals(List.of(0, 1, 0, 1, 0), lanes, "The third only touches the end of the first; the fourth overlaps the third");
+
+        assertEquals(TrackMapLayout.State.DONE, TrackMapLayout.state(true, true));
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.state(false, true));
+        assertEquals(TrackMapLayout.State.PENDING, TrackMapLayout.state(false, false));
+        assertEquals(TrackMapLayout.State.DONE, TrackMapLayout.worst(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.DONE)));
+        assertEquals(TrackMapLayout.State.PENDING, TrackMapLayout.worst(List.of(TrackMapLayout.State.PENDING)));
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.worst(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.PENDING)));
+        assertNull(TrackMapLayout.worst(List.of()), "Nothing to judge");
+    }
+
+    private static BigDecimal[] span(String from, String to) {
+        return new BigDecimal[]{new BigDecimal(from), new BigDecimal(to)};
     }
 
     private static AnchorPoint anchor(String code, String kp) {

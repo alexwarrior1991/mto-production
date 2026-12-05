@@ -3,6 +3,7 @@ package com.alejandro.mtoproduction.application.service.impl;
 import com.alejandro.mtoproduction.application.dto.progress.ActivityProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.ProgressSummaryResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TeamPerformanceResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TrackMapResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TrackProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TrackProgressSummaryResponse;
 import com.alejandro.mtoproduction.application.service.ProgressService;
@@ -58,6 +59,7 @@ class ProgressServiceImpl implements ProgressService {
     private final ActivityTargetRepository targetRepository;
     private final WorkElementRepository elementRepository;
     private final WireRunRepository wireRunRepository;
+    private final TrackMapAssembler mapAssembler;
     private final Clock clock;
 
     @Override
@@ -225,6 +227,12 @@ class ProgressServiceImpl implements ProgressService {
 
         return new TrackProgressResponse(trackId, elementRepository.findExecutionPackageOfTrack(trackId).orElse(null), ratio.value(),
                 activities, cells, runs);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public TrackMapResponse map(Long trackId) {
+        return mapAssembler.assemble(trackId, activeActivities());
     }
 
     @Override

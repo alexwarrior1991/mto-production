@@ -15,10 +15,31 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=`, `GET /wire-runs/{id}/revisions` |
 
 | Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
-| Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks`, `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress` |
+| Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks`, `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
 
 Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
+
+`GET /tracks/{trackId}/map` es el **mapa de producción** de una vía, ya calculado para que las dos aplicaciones
+solo dibujen (`TrackMapResponse`):
+
+- `poles`: sus postes en el orden físico. El poste `i` de la lista está en la posición `i` de un eje a distancia
+  uniforme. Cada uno lleva `parts`, una entrada por fase que le aplica (`FOUNDATION`, `POLE` y, si tiene ménsulas,
+  `CANTILEVER`, que suma las de todas) con `state` (`DONE`, `IN_PROGRESS`, `PENDING`), cuántas actividades le
+  aplican (`total`), cuántas cuentan (`done`), cuántas están en un borrador (`draft`) y los nombres de las que
+  faltan (`pending`); `anchorage` dice si en él se ancla la catenaria y `portal`, si lleva pórtico.
+- `spans`: el vano entre el poste `index` y el siguiente, con su longitud y el `state` del tendido de los cantones
+  que lo cubren (`wireRuns`, sus códigos); `state: null` es que todavía no hay cantón dado de alta ahí.
+- `devices`: seccionadores y aisladores, cada uno con su `position` sobre el eje (un seccionador en un poste, la
+  de su poste, `poleId`) y su `part`.
+- `wireRuns`: sus cantones, con `startPosition` y `endPosition` sobre el eje, su `lane` (dos que se solapan van en
+  carriles distintos), su `ratio` ponderado y, por actividad de tendido, los metros que cuentan, los de un
+  borrador y su fracción.
+- `stages`: el avance ponderado de cada fase con algo que hacer en la vía, y `ratio`, el de la vía, el mismo
+  que da su tira.
+
+Un elemento o un cantón retirado solo sale si se llegó a registrar algo sobre él. El mapa se arma con cuatro
+lecturas, tenga la vía los postes que tenga.
 
 `POST /daily-reports/{id}/entries` registra una actividad sobre varios elementos de una vez
 (`{"activityCode", "elementIds": [...]}`) o unos metros sobre un cantón (`{"activityCode", "wireRunId",

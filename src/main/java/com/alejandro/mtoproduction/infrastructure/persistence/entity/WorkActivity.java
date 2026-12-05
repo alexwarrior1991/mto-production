@@ -61,6 +61,13 @@ public class WorkActivity extends VersionedEntity {
     @Column(name = "applicability", nullable = false, updatable = false, columnDefinition = "work_applicability")
     private WorkApplicability applicability;
 
+    /** La fase de la obra: lo que el mapa de produccion pinta con ella. */
+    @NotNull
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
+    @Column(name = "stage", nullable = false, updatable = false, columnDefinition = "work_stage")
+    private WorkStage stage;
+
     @NotNull
     @Column(name = "weight", nullable = false, precision = 6, scale = 2)
     private BigDecimal weight;

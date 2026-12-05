@@ -2,6 +2,7 @@ package com.alejandro.mtoproduction.application.service;
 
 import com.alejandro.mtoproduction.application.dto.progress.ProgressSummaryResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TeamPerformanceResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TrackMapResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TrackProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TrackProgressSummaryResponse;
 
@@ -19,6 +20,9 @@ public interface ProgressService {
 
     /** La tira de una via: cada elemento con el estado de cada actividad, y sus cantones. */
     TrackProgressResponse track(Long trackId);
+
+    /** El mapa de produccion de una via: sus postes por fases, sus vanos, sus equipos y sus cantones, ya calculado. */
+    TrackMapResponse map(Long trackId);
 
     /** Lo que rindio cada equipo en cada actividad entre dos fechas, incluidas. */
     List<TeamPerformanceResponse> byTeam(Long executionPackageId, LocalDate from, LocalDate to);
