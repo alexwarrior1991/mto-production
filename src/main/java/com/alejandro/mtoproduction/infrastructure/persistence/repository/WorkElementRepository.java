@@ -306,19 +306,23 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
     /**
      * Un {@code DELETED} cuyos {@code values} no bastan para el upsert: desactiva lo que ya se conocia, y
      * avanza la marca aunque ya estuviera desactivado. Lo registrado sobre el elemento no se toca.
+     *
+     * <p>Del que nunca se vio deja una lapida (desactivado, con {@code #id} por codigo y su marca): sin ella, un
+     * alta mas vieja que llegara despues (un mensaje reprocesado desde la DLQ) lo daria de alta activo. Sin
+     * numero de secuencia no hay marca que guardar, y no se inserta nada.</p>
      */
     @Modifying
     @Query(value = """
-            update work_element
+            insert into work_element (type, source_entity_id, code, enabled, source_sequence_number)
+            select cast(:type as work_element_type), :id, '#' || cast(:id as text), false, cast(:sequenceNumber as bigint)
+             where cast(:sequenceNumber as bigint) is not null
+                or exists (select 1 from work_element known
+                            where known.type = cast(:type as work_element_type) and known.source_entity_id = :id)
+            on conflict (type, source_entity_id) do update
                set enabled = false,
-                   source_sequence_number = coalesce(cast(:sequenceNumber as bigint), source_sequence_number),
+                   source_sequence_number = coalesce(excluded.source_sequence_number, work_element.source_sequence_number),
                    updated_at = now()
-             where type = cast(:type as work_element_type)
-               and source_entity_id = :id
-               and (source_sequence_number is null
-                    or cast(:sequenceNumber as bigint) is null
-                    or cast(:sequenceNumber as bigint) >= source_sequence_number)
-            """, nativeQuery = true)
+            """ + NEWER, nativeQuery = true)
     int deactivate(@Param("type") String type, @Param("id") Long id, @Param("sequenceNumber") Long sequenceNumber);
 
     /**

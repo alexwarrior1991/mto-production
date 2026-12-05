@@ -61,7 +61,8 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **`mto-configuration` manda en qué existe; `mto-production`, en qué está hecho.** Lo que hay que
   construir (`work_element`) es una foto que solo escriben los manejadores de datos maestros, con SQL
   nativo y la marca de `sequenceNumber` dentro del `WHERE`; nunca leer y luego escribir, nunca por la API.
-  Un `DELETED` desactiva; lo ya registrado sobre el elemento no se borra.
+  Un `DELETED` desactiva; lo ya registrado sobre el elemento no se borra. El de uno que nunca se vio deja su
+  lápida (desactivado, con su marca), para que un alta más vieja que llegue después no lo dé de alta.
 - **La clave de un elemento es `(type, source_entity_id)`**, no el id solo: en `mto-configuration` el id se
   repite entre perfil, ménsula, seccionador y aislador.
 - **Las ménsulas se siguen por su propio evento**: una ménsula cambiada no vuelve a publicar su perfil. El

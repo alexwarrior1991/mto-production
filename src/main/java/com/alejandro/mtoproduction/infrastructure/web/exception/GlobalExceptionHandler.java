@@ -102,7 +102,18 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(DataIntegrityViolationException.class)
     public ResponseEntity<ApiErrorResponse> handleDataIntegrity(DataIntegrityViolationException exception, HttpServletRequest request) {
-        LOGGER.warn("Data integrity violation for {} {}: {}", request.getMethod(), request.getRequestURI(), exception.getMostSpecificCause().getMessage());
+        String cause = String.valueOf(exception.getMostSpecificCause().getMessage());
+        LOGGER.warn("Data integrity violation for {} {}: {}", request.getMethod(), request.getRequestURI(), cause);
+        // Lo que dos peticiones a la vez dejan pasar hasta el indice unico es la misma regla que su comprobacion
+        // previa, y se dice con su codigo: las dos aplicaciones web ya lo saben decir.
+        if (cause.contains("uq_progress_entry_activity_element")) {
+            return clientErrorResponse(HttpStatus.CONFLICT, "That element already has that activity recorded, in another daily report.",
+                    "PRG-001", List.of(), request);
+        }
+        if (cause.contains("uq_daily_report_team_date_shift")) {
+            return clientErrorResponse(HttpStatus.CONFLICT, "That team already has a daily report for that date and shift.", "RPT-001",
+                    List.of(), request);
+        }
         return clientErrorResponse(HttpStatus.CONFLICT, "The change conflicts with the stored data.", "APP-409", List.of(), request);
     }
 

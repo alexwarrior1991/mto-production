@@ -45,10 +45,7 @@
 
 ## Siguiente
 
-- **Correr el e2e en el CI.** `mto-platform/scripts/e2e.sh` usa la imagen publicada de cada hermano, y la de este
-  servicio no existe hasta que su rama llegue a `master`: el spec está escrito y pasa el lint, pero no se ha
-  ejecutado contra la plataforma. Orden de mezcla: primero este repositorio (publica su imagen), después
-  `mto-platform` y los demás.
+Nada planificado. El e2e de producción corre en el CI de `mto-frontend`, `mto-backoffice` y `mto-platform`.
 
 ## Fuera, a propósito
 
