@@ -44,10 +44,18 @@ public record TrackMapResponse(
 
     /**
      * Un poste. {@code parts} lleva solo las fases que le aplican ({@code FOUNDATION}, {@code POLE} y, si tiene
-     * mensulas, {@code CANTILEVER}, que suma las de todas ellas). {@code state} es nulo si no le aplica nada.
+     * mensulas, {@code CANTILEVER}, que suma las de todas ellas; {@code cantileverParts} las da una a una).
+     * {@code state} es nulo si no le aplica nada.
      */
     public record Pole(UUID id, String code, BigDecimal kp, boolean enabled, boolean anchorage, boolean portal, int cantilevers,
-                       TrackMapLayout.State state, Map<WorkStage, Part> parts) {
+                       TrackMapLayout.State state, Map<WorkStage, Part> parts, List<Cantilever> cantileverParts) {
+    }
+
+    /**
+     * Una de las mensulas de un poste, con lo suyo: un poste de seccionamiento lleva dos y uno de aguja hasta tres, y
+     * cada una se monta y se repasa por separado. Van en el orden en que se dibujan.
+     */
+    public record Cantilever(UUID id, String code, boolean enabled, Part part) {
     }
 
     /**

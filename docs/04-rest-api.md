@@ -38,6 +38,14 @@ solo dibujen (`TrackMapResponse`):
 - `stages`: el avance ponderado de cada fase con algo que hacer en la vía, y `ratio`, el de la vía, el mismo
   que da su tira.
 
+Cada poste trae además `cantileverParts`, sus ménsulas una a una (`{id, code, enabled, part}`): un poste de
+seccionamiento lleva dos y uno de aguja hasta tres, y cada una se dibuja con lo suyo.
+
+Lo de un borrador marca como empezada (`IN_PROGRESS`) la parte de un poste, un equipo y un cantón, que dicen
+aparte cuánto es (`draft`); el `state` de una fase (`stages`) sale del avance que cuenta, así que un borrador no la
+empieza. Una ménsula cuyo poste no se dibuja (retirado sin nada registrado, o de otra vía) cuenta en su fase y no
+tiene dónde pintarse. Sin postes con kp no hay eje: los cantones llegan sin posición y solo se listan.
+
 Un elemento o un cantón retirado solo sale si se llegó a registrar algo sobre él. El mapa se arma con cuatro
 lecturas, tenga la vía los postes que tenga.
 

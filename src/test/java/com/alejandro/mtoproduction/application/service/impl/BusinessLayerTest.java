@@ -1204,9 +1204,11 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             poles.add(element(WorkElementType.PROFILE, sources[index]).getId());
         }
         long cantilever = randomId();
+        long second = cantilever + 1;
         long disconnector = randomId();
         long insulator = randomId();
         handle(CONFIGURATION, cantilever(cantilever, "C1", sources[1], track, "100", "updated"), null);
+        handle(CONFIGURATION, cantilever(second, "C2", sources[1], track, "100", "updated"), null);
         handle(CONFIGURATION, event("disconnector", disconnector, "updated", Map.of("id", disconnector, "name", "S-1",
                 "profile", Map.of("id", sources[2]))), null);
         handle(CONFIGURATION, event("section-insulator", insulator, "updated", Map.of("id", insulator, "name", "SI-1", "kp", 125,
@@ -1219,6 +1221,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             add(submitted, code, poles.get(0));
         }
         add(submitted, "SETTING_OUT", poles.get(1));
+        add(submitted, "CANTILEVER_PREASSEMBLY", element(WorkElementType.CANTILEVER, second).getId());
         List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
                 .map(ActivityResponse::code).toList();
         for (String code : wiring) {
@@ -1253,9 +1256,17 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         TrackMapResponse.Pole two = map.poles().get(1);
         assertEquals(1, two.parts().get(WorkStage.FOUNDATION).done());
         assertEquals(TrackMapLayout.State.IN_PROGRESS, two.parts().get(WorkStage.FOUNDATION).state());
-        assertEquals(1, two.cantilevers());
-        assertEquals(TrackMapLayout.State.PENDING, two.parts().get(WorkStage.CANTILEVER).state());
-        assertEquals(3, two.parts().get(WorkStage.CANTILEVER).total(), "Built in the workshop, mounted and adjusted");
+        // Un poste con doble mensula: la suma de las dos en su parte, y cada una con lo suyo, en su orden.
+        assertEquals(2, two.cantilevers());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, two.parts().get(WorkStage.CANTILEVER).state());
+        assertEquals(6, two.parts().get(WorkStage.CANTILEVER).total(), "Built in the workshop, mounted and adjusted, each of the two");
+        assertEquals(1, two.parts().get(WorkStage.CANTILEVER).done());
+        assertEquals(List.of("C1", "C2"), two.cantileverParts().stream().map(TrackMapResponse.Cantilever::code).toList());
+        assertEquals(TrackMapLayout.State.PENDING, two.cantileverParts().get(0).part().state());
+        assertEquals(3, two.cantileverParts().get(0).part().total());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, two.cantileverParts().get(1).part().state());
+        assertEquals(1, two.cantileverParts().get(1).part().done());
+        assertTrue(one.cantileverParts().isEmpty());
         assertEquals(TrackMapLayout.State.PENDING, map.poles().get(2).state());
         assertFalse(one.anchorage());
 

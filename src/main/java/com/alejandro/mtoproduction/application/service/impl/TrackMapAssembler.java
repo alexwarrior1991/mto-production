@@ -45,6 +45,7 @@ import java.util.function.Function;
 class TrackMapAssembler {
 
     private static final int SCALE = 4;
+    private static final BigDecimal[] NO_METRES = {BigDecimal.ZERO, BigDecimal.ZERO};
 
     private final ProgressQueryRepository progressRepository;
     private final WorkElementRepository elementRepository;
@@ -82,8 +83,18 @@ class TrackMapAssembler {
                     tally(tallies, profile, catalogue, counted);
                     List<WorkElement> cantilevers = cantileversOfPole.getOrDefault(profile.getSourceEntityId(), List.of()).stream()
                             .filter(cantilever -> cantilever.isEnabled() || recordedOn(cantilever, catalogue, counted))
+                            .sorted(Comparator.comparing(WorkElement::getSourceEntityId).thenComparing(WorkElement::getId))
                             .toList();
-                    cantilevers.forEach(cantilever -> tally(tallies, cantilever, catalogue, counted));
+                    List<TrackMapResponse.Cantilever> cantileverParts = new ArrayList<>();
+                    for (WorkElement cantilever : cantilevers) {
+                        tally(tallies, cantilever, catalogue, counted);
+                        // Cada mensula, ademas, con lo suyo: una doble o una triple se dibujan una a una.
+                        Map<WorkStage, Tally> own = new EnumMap<>(WorkStage.class);
+                        tally(own, cantilever, catalogue, counted);
+                        Tally ownTally = own.get(WorkStage.CANTILEVER);
+                        cantileverParts.add(new TrackMapResponse.Cantilever(cantilever.getId(), cantilever.getCode(), cantilever.isEnabled(),
+                                ownTally == null ? null : ownTally.part()));
+                    }
                     boolean anything = tallies.values().stream().anyMatch(Tally::started);
                     if (!profile.isEnabled() && !anything) {
                         return;
@@ -93,7 +104,8 @@ class TrackMapAssembler {
                     shownPoles.add(profile);
                     poles.add(new TrackMapResponse.Pole(profile.getId(), profile.getCode(), profile.getKp(), profile.isEnabled(),
                             WireRunPlanner.isCatenaryTermination(profile.getAnchorageCodes()), profile.isHasPortal(), cantilevers.size(),
-                            TrackMapLayout.worst(parts.values().stream().map(TrackMapResponse.Part::state).toList()), parts));
+                            TrackMapLayout.worst(parts.values().stream().map(TrackMapResponse.Part::state).toList()), parts,
+                            List.copyOf(cantileverParts)));
                 });
 
         List<BigDecimal> poleKps = shownPoles.stream().map(WorkElement::getKp).toList();
@@ -159,6 +171,16 @@ class TrackMapAssembler {
     private List<TrackMapResponse.WireRun> wireRuns(Long trackId, List<WorkActivity> catalogue, List<RecordedRow> recorded,
                                                     List<BigDecimal> poleKps) {
         List<WorkActivity> wiring = catalogue.stream().filter(activity -> activity.getScope().isWireRun()).toList();
+        // Los metros de cada canton y actividad, de una pasada: los que cuentan y los de un borrador.
+        Map<String, BigDecimal[]> metresOf = new HashMap<>();
+        for (RecordedRow row : recorded) {
+            if (row.wireRunId() != null) {
+                BigDecimal[] metres = metresOf.computeIfAbsent(row.wireRunId() + ":" + row.activityId(),
+                        key -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+                int slot = ReportRules.DRAFT.equals(row.reportStatus()) ? 1 : 0;
+                metres[slot] = metres[slot].add(row.quantity());
+            }
+        }
         List<WireRun> shown = new ArrayList<>();
         List<BigDecimal[]> extents = new ArrayList<>();
         List<List<TrackMapResponse.WireActivity>> activitiesOfRun = new ArrayList<>();
@@ -168,17 +190,9 @@ class TrackMapAssembler {
             Weighted ratio = new Weighted();
             boolean anything = false;
             for (WorkActivity activity : wiring) {
-                BigDecimal done = BigDecimal.ZERO;
-                BigDecimal draft = BigDecimal.ZERO;
-                for (RecordedRow row : recorded) {
-                    if (run.getId().equals(row.wireRunId()) && activity.getId().equals(row.activityId())) {
-                        if (ReportRules.DRAFT.equals(row.reportStatus())) {
-                            draft = draft.add(row.quantity());
-                        } else {
-                            done = done.add(row.quantity());
-                        }
-                    }
-                }
+                BigDecimal[] metres = metresOf.getOrDefault(run.getId() + ":" + activity.getId(), NO_METRES);
+                BigDecimal done = metres[0];
+                BigDecimal draft = metres[1];
                 BigDecimal fraction = PlannedProgress.fraction(done, run.getLengthM());
                 anything = anything || done.signum() > 0 || draft.signum() > 0;
                 ratio.add(activity.getWeight(), fraction);

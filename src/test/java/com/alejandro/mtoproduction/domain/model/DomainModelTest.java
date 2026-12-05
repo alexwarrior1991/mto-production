@@ -142,6 +142,15 @@ class DomainModelTest {
         assertEquals(0, new BigDecimal("3.5").compareTo(TrackMapLayout.position(poles, new BigDecimal("900"))));
         assertNull(TrackMapLayout.position(poles, null));
         assertNull(TrackMapLayout.position(List.of(), BigDecimal.TEN), "Without poles there is no axis");
+        // Con un solo poste, o todos en el mismo kp, lo de despues va detras y lo de antes, delante.
+        assertEquals(0, new BigDecimal("0.5").compareTo(TrackMapLayout.position(List.of(new BigDecimal("100")), new BigDecimal("150"))));
+        assertEquals(0, new BigDecimal("-0.5").compareTo(TrackMapLayout.position(List.of(new BigDecimal("100")), new BigDecimal("50"))));
+        assertEquals(0, new BigDecimal("1.5").compareTo(
+                TrackMapLayout.position(List.of(new BigDecimal("100"), new BigDecimal("100")), new BigDecimal("150"))));
+        // Hacia atras, lo de mas kp queda antes del primero.
+        List<BigDecimal> backwards = List.of(new BigDecimal("300"), new BigDecimal("200"));
+        assertEquals(0, new BigDecimal("-0.5").compareTo(TrackMapLayout.position(backwards, new BigDecimal("350"))));
+        assertEquals(0, new BigDecimal("1.5").compareTo(TrackMapLayout.position(backwards, new BigDecimal("120"))));
         // Una via kilometrada hacia atras se lee igual.
         assertEquals(0, new BigDecimal("0.2").compareTo(
                 TrackMapLayout.position(List.of(new BigDecimal("300"), new BigDecimal("200")), new BigDecimal("280"))));
@@ -153,6 +162,10 @@ class DomainModelTest {
                 new BigDecimal[]{null, null}));
 
         assertEquals(List.of(0, 1, 0, 1, 0), lanes, "The third only touches the end of the first; the fourth overlaps the third");
+
+        // En una via kilometrada hacia atras llegan por su kp, de derecha a izquierda: tres que solo se tocan, un carril.
+        assertEquals(List.of(0, 0, 0), TrackMapLayout.lanes(List.of(span("3", "2"), span("2", "1"), span("1", "0"))));
+        assertEquals(List.of(1, 0), TrackMapLayout.lanes(List.of(span("2", "5"), span("0", "3"))), "In the order they came");
 
         assertEquals(TrackMapLayout.State.DONE, TrackMapLayout.state(true, true));
         assertEquals(TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.state(false, true));

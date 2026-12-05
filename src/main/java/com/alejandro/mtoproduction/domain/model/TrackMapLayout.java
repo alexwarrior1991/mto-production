@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -13,7 +14,7 @@ import java.util.List;
  *
  * <p>El eje del mapa son los postes a distancia uniforme, en su orden fisico: el poste {@code i} esta en la
  * posicion {@code i}, y un kp entre dos postes, en la fraccion que le toca entre ellos. Un kp de antes del
- * primero o de despues del ultimo se queda a medio vano de el.</p>
+ * primero o de despues del ultimo se queda a medio vano de el, del lado que dice el sentido de la kilometracion.</p>
  */
 public final class TrackMapLayout {
 
@@ -87,10 +88,11 @@ public final class TrackMapLayout {
         if (first < 0) {
             return null;
         }
-        // Fuera de todos los vanos: junto al extremo que le queda mas cerca.
-        BigDecimal toFirst = kp.subtract(poleKps.get(first)).abs();
-        BigDecimal toLast = kp.subtract(poleKps.get(last)).abs();
-        BigDecimal position = toFirst.compareTo(toLast) <= 0
+        // Fuera de todos los vanos: a medio vano del extremo de su lado. El lado lo dice el sentido de la
+        // kilometracion (del primer poste al ultimo); con un solo poste, o todos en el mismo kp, lo mayor va detras.
+        int direction = poleKps.get(last).compareTo(poleKps.get(first));
+        boolean beforeFirst = direction >= 0 ? kp.compareTo(poleKps.get(first)) < 0 : kp.compareTo(poleKps.get(first)) > 0;
+        BigDecimal position = beforeFirst
                 ? BigDecimal.valueOf(first).subtract(OVERHANG)
                 : BigDecimal.valueOf(last).add(OVERHANG);
         return position.setScale(SCALE, RoundingMode.HALF_UP);
@@ -100,18 +102,26 @@ public final class TrackMapLayout {
      * El carril de cada tramo, para que dos que se solapan no se dibujen uno encima de otro: el primero libre.
      * Dos tramos que solo se tocan en un extremo comparten carril.
      *
-     * @param spans cada tramo como {@code [desde, hasta]}, en el orden en que se dibujan; uno sin posicion va al carril 0
+     * @param spans cada tramo como {@code [desde, hasta]}, en cualquier orden; uno sin posicion va al carril 0
+     * @return el carril de cada tramo, en el orden en que llegaron
      */
     public static List<Integer> lanes(List<BigDecimal[]> spans) {
-        List<BigDecimal> ends = new ArrayList<>();
-        List<Integer> lanes = new ArrayList<>();
-        for (BigDecimal[] span : spans) {
-            if (span[0] == null || span[1] == null) {
-                lanes.add(0);
-                continue;
+        Integer[] lanes = new Integer[spans.size()];
+        // Se reparten de izquierda a derecha sobre el eje, vengan en el orden que vengan: en una via kilometrada
+        // hacia atras los tramos llegan por su kp, que es el orden contrario.
+        List<Integer> order = new ArrayList<>();
+        for (int index = 0; index < spans.size(); index++) {
+            if (spans.get(index)[0] == null || spans.get(index)[1] == null) {
+                lanes[index] = 0;
+            } else {
+                order.add(index);
             }
-            BigDecimal from = span[0].min(span[1]);
-            BigDecimal to = span[0].max(span[1]);
+        }
+        order.sort(Comparator.comparing((Integer index) -> spans.get(index)[0].min(spans.get(index)[1])));
+        List<BigDecimal> ends = new ArrayList<>();
+        for (int index : order) {
+            BigDecimal from = spans.get(index)[0].min(spans.get(index)[1]);
+            BigDecimal to = spans.get(index)[0].max(spans.get(index)[1]);
             int lane = 0;
             while (lane < ends.size() && ends.get(lane).compareTo(from) > 0) {
                 lane++;
@@ -121,9 +131,9 @@ public final class TrackMapLayout {
             } else {
                 ends.set(lane, to);
             }
-            lanes.add(lane);
+            lanes[index] = lane;
         }
-        return lanes;
+        return List.of(lanes);
     }
 
     private static boolean between(BigDecimal one, BigDecimal other, BigDecimal value) {
