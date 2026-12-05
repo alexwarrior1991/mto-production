@@ -1,0 +1,67 @@
+{
+  "clients": [
+    {
+      "clientId": "mto-production-svc",
+      "secret": "mto-production-svc-secret"
+    }
+  ],
+  "users": [
+    {
+      "username": "produccion.lector",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lucia",
+      "lastName": "Lectora",
+      "email": "produccion.lector@mto.local",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "mto-production-viewer"
+      ]
+    },
+    {
+      "username": "produccion.encargado",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Enrique",
+      "lastName": "Encargado",
+      "email": "produccion.encargado@mto.local",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "mto-production-foreman"
+      ]
+    },
+    {
+      "username": "produccion.responsable",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Rosa",
+      "lastName": "Responsable",
+      "email": "produccion.responsable@mto.local",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "local",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "mto-production-manager"
+      ]
+    }
+  ]
+}

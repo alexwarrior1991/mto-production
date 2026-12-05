@@ -1,0 +1,1640 @@
+package com.alejandro.mtoproduction.application.service.impl;
+
+import com.alejandro.mtoproduction.application.dto.activity.ActivityResponse;
+import com.alejandro.mtoproduction.application.dto.activity.ActivityUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.common.MergePatch;
+import com.alejandro.mtoproduction.application.dto.messaging.DomainEvent;
+import com.alejandro.mtoproduction.application.dto.messaging.IncomingEvent;
+import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventContext;
+import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventMessage;
+import com.alejandro.mtoproduction.application.dto.messaging.MasterDataChangedMessage;
+import com.alejandro.mtoproduction.application.dto.progress.ActivityProgressResponse;
+import com.alejandro.mtoproduction.application.dto.progress.ProgressSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TeamPerformanceResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TrackProgressResponse;
+import com.alejandro.mtoproduction.application.dto.progress.TrackProgressSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportRequest;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportResponse;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.report.DailyReportUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.report.ProgressEntriesRequest;
+import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
+import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
+import com.alejandro.mtoproduction.application.dto.report.ReportPersonRequest;
+import com.alejandro.mtoproduction.application.dto.target.TargetRequest;
+import com.alejandro.mtoproduction.application.dto.target.TargetResponse;
+import com.alejandro.mtoproduction.application.dto.material.MaterialUsageRequest;
+import com.alejandro.mtoproduction.application.dto.material.MaterialUsageResponse;
+import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
+import com.alejandro.mtoproduction.application.exception.StockRejectedException;
+import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
+import com.alejandro.mtoproduction.application.service.MaterialUsageService;
+import com.alejandro.mtoproduction.application.service.StockClient;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.MaterialSyncStatus;
+import com.alejandro.mtoproduction.application.exception.ReportRuleException;
+import com.alejandro.mtoproduction.application.exception.ScopeDeniedException;
+import com.alejandro.mtoproduction.application.service.DailyReportService;
+import com.alejandro.mtoproduction.application.service.ProgressService;
+import com.alejandro.mtoproduction.application.service.TargetService;
+import com.alejandro.mtoproduction.configuration.security.SecurityRoles;
+import com.alejandro.mtoproduction.domain.model.PlannedProgress;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.ReportPersonRole;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkShift;
+import com.alejandro.mtoproduction.application.dto.team.TeamResponse;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
+import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
+import com.alejandro.mtoproduction.application.exception.NotFoundException;
+import com.alejandro.mtoproduction.application.exception.StaleVersionException;
+import com.alejandro.mtoproduction.application.exception.ValidationException;
+import com.alejandro.mtoproduction.application.service.ActivityService;
+import com.alejandro.mtoproduction.application.service.DomainEventPublisher;
+import com.alejandro.mtoproduction.application.service.IncomingEventHandler;
+import com.alejandro.mtoproduction.application.service.TeamService;
+import com.alejandro.mtoproduction.application.service.WireRunService;
+import com.alejandro.mtoproduction.application.service.WorkElementService;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.ProductionTeam;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkApplicability;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElement;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkScope;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProductionTeamRepository;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.WorkElementRepository;
+import com.alejandro.mtoproduction.support.PostgreSQLTestContainer;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Primary;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadLocalRandom;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Los servicios y los manejadores contra un PostgreSQL real, con el contexto entero y un
+ * {@link RecordingEventPublisher}. Aqui no se simulan los repositorios a proposito, como en
+ * {@code mto-resources}: las reglas de este servicio son reglas de filas (la marca de la secuencia dentro de
+ * la sentencia, los indices unicos, lo que un perfil propaga a sus mensulas), y un doble las daria por
+ * buenas sin probarlas. La base se comparte entre casos y entre ejecuciones: cada uno crea lo suyo con ids
+ * aleatorios.
+ */
+@ActiveProfiles("test")
+@SpringBootTest
+@SuppressWarnings("unchecked")
+class BusinessLayerTest extends PostgreSQLTestContainer {
+
+    private static final String CONFIGURATION = "mto-configuration";
+    private static final String RESOURCES = "mto-resources";
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        registerPostgreSQLProperties(registry);
+    }
+
+    @TestConfiguration
+    static class Probes {
+        @Bean
+        @Primary
+        RecordingEventPublisher recordingEventPublisher() {
+            return new RecordingEventPublisher();
+        }
+
+        @Bean
+        @Primary
+        FakeStockClient fakeStockClient() {
+            return new FakeStockClient();
+        }
+    }
+
+    private final JsonMapper json = JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
+
+    @Autowired
+    private List<IncomingEventHandler> handlers;
+    @Autowired
+    private WorkElementRepository elements;
+    @Autowired
+    private ProductionTeamRepository teamRows;
+    @Autowired
+    private WorkElementService elementService;
+    @Autowired
+    private TeamService teams;
+    @Autowired
+    private ActivityService activities;
+    @Autowired
+    private WireRunService wireRuns;
+    @Autowired
+    private DailyReportService reports;
+    @Autowired
+    private ProgressService progress;
+    @Autowired
+    private TargetService targets;
+    @Autowired
+    private RecordingEventPublisher events;
+    @Autowired
+    private MaterialUsageService materials;
+    @Autowired
+    private FakeStockClient stock;
+
+    // ------------------------------------------------------------------------------------------------
+    // Lo que hay que construir: los datos maestros de mto-configuration
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * El ejemplo que versiona mto-configuration, por el manejador real hasta la fila: el perfil con su via, su
+     * paquete y su kp, y las mensulas que lista dadas de alta colgando de el.
+     */
+    @Test
+    void theProfileExampleOfConfigurationBecomesAnElementWithTheCantileversItLists() throws IOException {
+        IncomingEvent event = masterDataExample("profile");
+
+        handle(CONFIGURATION, event, null);
+
+        WorkElement profile = element(WorkElementType.PROFILE, 6802L);
+        assertEquals("68-2.05", profile.getCode());
+        assertEquals(52L, profile.getTrackId());
+        assertEquals(5L, profile.getExecutionPackageId());
+        assertEquals(51L, profile.getStationId());
+        assertEquals(0, new BigDecimal("68205").compareTo(profile.getKp()));
+        assertEquals(5, profile.getOrderInTrack());
+        assertEquals("HEB", profile.getPoleTypeCode());
+        assertEquals("NS", profile.getSectioningCodes());
+        assertFalse(profile.isHasFoundation(), "The example has no foundation");
+        assertTrue(profile.isEnabled());
+
+        List<?> listed = (List<?>) event.values().get("cantilevers");
+        assertFalse(listed.isEmpty(), "The example lists its cantilevers");
+        for (Object cantilever : listed) {
+            long id = ((Number) ((Map<?, ?>) cantilever).get("id")).longValue();
+            WorkElement row = element(WorkElementType.CANTILEVER, id);
+            assertEquals(6802L, row.getParentSourceId());
+            assertEquals(52L, row.getTrackId());
+            assertEquals(5L, row.getExecutionPackageId());
+            assertEquals(5, row.getOrderInTrack());
+        }
+    }
+
+    /** Los otros tres ejemplos con manejador: cada uno deja su fila con lo que este servicio lee. */
+    @Test
+    void theCantileverDisconnectorAndInsulatorExamplesBecomeElements() throws IOException {
+        handle(CONFIGURATION, masterDataExample("profile"), null);
+        IncomingEvent cantilever = masterDataExample("cantilever");
+        IncomingEvent disconnector = masterDataExample("disconnector");
+        IncomingEvent insulator = masterDataExample("section-insulator");
+
+        handle(CONFIGURATION, cantilever, null);
+        handle(CONFIGURATION, disconnector, null);
+        handle(CONFIGURATION, insulator, null);
+
+        WorkElement cantileverRow = element(WorkElementType.CANTILEVER, id(cantilever));
+        assertEquals(((Map<?, ?>) cantilever.values().get("cantileverType")).get("code"), cantileverRow.getCode());
+        assertNotNull(cantileverRow.getParentSourceId());
+        WorkElement disconnectorRow = element(WorkElementType.DISCONNECTOR, id(disconnector));
+        assertEquals(disconnector.values().get("name"), disconnectorRow.getCode());
+        WorkElement insulatorRow = element(WorkElementType.SECTION_INSULATOR, id(insulator));
+        assertEquals(insulator.values().get("name"), insulatorRow.getCode());
+        assertNotNull(insulatorRow.getTrackId());
+    }
+
+    @Test
+    void whatAProfileHasDecidesTheActivitiesThatApplyToIt() {
+        long track = randomId();
+        long bare = randomId();
+        long full = randomId();
+        handle(CONFIGURATION, profile(bare, "P-BARE", track, 9L, "100", 1, Map.of()), 1L);
+        Map<String, Object> extras = new HashMap<>();
+        extras.put("foundation", Map.of("id", 1, "code", "M2"));
+        extras.put("anchorageFoundation", Map.of("id", 2, "code", "AnM1"));
+        extras.put("anchorages", List.of(Map.of("id", 3, "code", "CP+AnMC"), Map.of("id", 4, "code", "AnFW")));
+        extras.put("portal", Map.of("id", 5, "code", "PR-12"));
+        handle(CONFIGURATION, profile(full, "P-FULL", track, 9L, "160", 2, extras), 2L);
+
+        WorkElement bareRow = element(WorkElementType.PROFILE, bare);
+        assertTrue(bareRow.admits(WorkApplicability.ALL));
+        assertFalse(bareRow.admits(WorkApplicability.WITH_FOUNDATION));
+        assertFalse(bareRow.admits(WorkApplicability.WITH_ANCHORAGE));
+        assertFalse(bareRow.admits(WorkApplicability.WITH_PORTAL));
+        WorkElement fullRow = element(WorkElementType.PROFILE, full);
+        assertTrue(fullRow.admits(WorkApplicability.WITH_FOUNDATION));
+        assertTrue(fullRow.admits(WorkApplicability.WITH_ANCHORAGE));
+        assertTrue(fullRow.admits(WorkApplicability.WITH_PORTAL));
+        assertEquals("M2", fullRow.getFoundationCode());
+        assertEquals("PR-12", fullRow.getPortalCode());
+        assertEquals("CP+AnMC,AnFW", fullRow.getAnchorageCodes());
+    }
+
+    /** La marca de la secuencia vive dentro de la sentencia: un evento anterior a lo guardado no cambia nada. */
+    @Test
+    void anEventOlderThanWhatIsKeptChangesNothingAndARedeliveryIsHarmless() {
+        long track = randomId();
+        long id = randomId();
+        handle(CONFIGURATION, profile(id, "NEW", track, 9L, "100", 1, Map.of()), 20L);
+
+        handle(CONFIGURATION, profile(id, "OLD", track, 9L, "50", 1, Map.of()), 10L);
+        assertEquals("NEW", element(WorkElementType.PROFILE, id).getCode(), "An older event is ignored");
+
+        handle(CONFIGURATION, profile(id, "NEW", track, 9L, "100", 1, Map.of()), 20L);
+        assertEquals("NEW", element(WorkElementType.PROFILE, id).getCode(), "A redelivery writes the same");
+
+        handle(CONFIGURATION, profile(id, "NEWER", track, 9L, "100", 1, Map.of()), null);
+        WorkElement row = element(WorkElementType.PROFILE, id);
+        assertEquals("NEWER", row.getCode(), "Without a sequence it applies");
+        assertEquals(20L, row.getSourceSequenceNumber(), "And keeps the stored watermark");
+    }
+
+    /**
+     * Una mensula no trae el paquete ni el orden, y no se republica cuando su perfil cambia de via: los toma
+     * de su perfil al llegar, y el perfil se los propaga cuando cambia.
+     */
+    @Test
+    void aCantileverTakesWhatIsOfItsProfileAndFollowsItWhenItMoves() {
+        long track = randomId();
+        long otherTrack = randomId();
+        long profileId = randomId();
+        long early = randomId();
+        long late = randomId();
+
+        // Llega antes que su perfil: solo sabe lo que trae su evento.
+        handle(CONFIGURATION, cantilever(early, "C1", profileId, track, "300", "updated"), 1L);
+        WorkElement orphan = element(WorkElementType.CANTILEVER, early);
+        assertEquals(track, orphan.getTrackId());
+        assertNull(orphan.getExecutionPackageId(), "Its event does not say the package");
+
+        handle(CONFIGURATION, profile(profileId, "P-1", track, 14L, "300", 7, Map.of()), 2L);
+        WorkElement adopted = element(WorkElementType.CANTILEVER, early);
+        assertEquals(14L, adopted.getExecutionPackageId(), "Its profile gives it the package");
+        assertEquals(7, adopted.getOrderInTrack());
+
+        handle(CONFIGURATION, cantilever(late, "C2", profileId, track, "300", "created"), 3L);
+        WorkElement born = element(WorkElementType.CANTILEVER, late);
+        assertEquals("C2", born.getCode());
+        assertEquals(14L, born.getExecutionPackageId(), "Born with what is of its profile");
+        assertEquals(7, born.getOrderInTrack());
+
+        handle(CONFIGURATION, profile(profileId, "P-1", otherTrack, 15L, "410", 2, Map.of()), 4L);
+        for (long id : List.of(early, late)) {
+            WorkElement moved = element(WorkElementType.CANTILEVER, id);
+            assertEquals(otherTrack, moved.getTrackId());
+            assertEquals(15L, moved.getExecutionPackageId());
+            assertEquals(0, new BigDecimal("410").compareTo(moved.getKp()));
+            assertEquals(2, moved.getOrderInTrack());
+        }
+        assertEquals("C1", element(WorkElementType.CANTILEVER, early).getCode(), "The profile does not rename it");
+    }
+
+    /** El evento del perfil da de alta las mensulas que lista sin pisar el codigo que ya dijo su propio evento. */
+    @Test
+    void aCantileverListedInItsProfileKeepsTheCodeItsOwnEventGaveIt() {
+        long track = randomId();
+        long profileId = randomId();
+        long named = randomId();
+        long listedOnly = randomId();
+        handle(CONFIGURATION, cantilever(named, "C7", profileId, track, "10", "created"), 1L);
+
+        Map<String, Object> extras = Map.of("cantilevers", List.of(Map.of("id", named), Map.of("id", listedOnly)));
+        handle(CONFIGURATION, profile(profileId, "P-9", track, 3L, "10", 1, extras), 2L);
+
+        assertEquals("C7", element(WorkElementType.CANTILEVER, named).getCode());
+        WorkElement unnamed = element(WorkElementType.CANTILEVER, listedOnly);
+        assertEquals("#" + listedOnly, unnamed.getCode(), "Nobody has said its type yet");
+        assertEquals(profileId, unnamed.getParentSourceId());
+        assertEquals(3L, unnamed.getExecutionPackageId());
+    }
+
+    /**
+     * Un seccionador en un poste toma su via y su kp del poste; uno sin poste trae los suyos. Ninguno trae su
+     * paquete: es el de su via, que dicen los perfiles, tambien cuando la via pasa a otro.
+     */
+    @Test
+    void aDisconnectorAndAnInsulatorTakeThePackageOfTheirTrack() {
+        long track = randomId();
+        long profileId = randomId();
+        long onPole = randomId();
+        long alone = randomId();
+        long insulator = randomId();
+        handle(CONFIGURATION, profile(profileId, "P-5", track, 21L, "900", 4, Map.of()), 1L);
+
+        handle(CONFIGURATION, event("disconnector", onPole, "updated", Map.of("id", onPole, "name", "S-12",
+                "profile", Map.of("id", profileId), "station", Map.of("id", 8))), 2L);
+        handle(CONFIGURATION, event("disconnector", alone, "updated", Map.of("id", alone, "name", "S-13", "kp", 955.5,
+                "track", Map.of("id", track))), 3L);
+        handle(CONFIGURATION, event("section-insulator", insulator, "updated", Map.of("id", insulator, "name", "SI-3", "kp", 960,
+                "enabled", true, "track", Map.of("id", track))), 4L);
+
+        WorkElement pole = element(WorkElementType.DISCONNECTOR, onPole);
+        assertEquals(track, pole.getTrackId());
+        assertEquals(0, new BigDecimal("900").compareTo(pole.getKp()));
+        assertEquals(21L, pole.getExecutionPackageId());
+        assertEquals(8L, pole.getStationId());
+        assertEquals(profileId, pole.getParentSourceId());
+        WorkElement free = element(WorkElementType.DISCONNECTOR, alone);
+        assertEquals(0, new BigDecimal("955.5").compareTo(free.getKp()));
+        assertEquals(21L, free.getExecutionPackageId());
+        assertEquals(21L, element(WorkElementType.SECTION_INSULATOR, insulator).getExecutionPackageId());
+
+        // La via pasa a otro paquete: mto-configuration republica sus perfiles, no sus seccionadores.
+        handle(CONFIGURATION, profile(profileId, "P-5", track, 22L, "900", 4, Map.of()), 5L);
+        assertEquals(22L, element(WorkElementType.DISCONNECTOR, alone).getExecutionPackageId());
+        assertEquals(22L, element(WorkElementType.SECTION_INSULATOR, insulator).getExecutionPackageId());
+    }
+
+    /** Un seccionador de poste que llega antes que su perfil toma de el su via, su kp y su paquete cuando llega. */
+    @Test
+    void aDisconnectorThatArrivesBeforeItsPoleTakesItsTrackWhenThePoleArrives() {
+        long track = randomId();
+        long profileId = randomId();
+        long onPole = randomId();
+        handle(CONFIGURATION, event("disconnector", onPole, "updated", Map.of("id", onPole, "name", "S-20",
+                "profile", Map.of("id", profileId))), 1L);
+        assertNull(element(WorkElementType.DISCONNECTOR, onPole).getTrackId(), "Its pole has not arrived yet");
+
+        handle(CONFIGURATION, profile(profileId, "P-9", track, 31L, "1200", 7, Map.of()), 2L);
+
+        WorkElement pole = element(WorkElementType.DISCONNECTOR, onPole);
+        assertEquals(track, pole.getTrackId());
+        assertEquals(0, new BigDecimal("1200").compareTo(pole.getKp()));
+        assertEquals(7, pole.getOrderInTrack());
+        assertEquals(31L, pole.getExecutionPackageId());
+    }
+
+    /** Borrar en el origen desactiva: deja de contar, pero la fila sigue, con lo que se haya registrado sobre ella. */
+    @Test
+    void aDeletedProfileIsDisabledAndALateEventDoesNotBringItBack() {
+        long track = randomId();
+        long id = randomId();
+        handle(CONFIGURATION, profile(id, "P-DEL", track, 9L, "100", 1, Map.of()), 10L);
+
+        IncomingEvent deleted = new IncomingEvent("profile", String.valueOf(id), "deleted", profileValues(id, "P-DEL", track, 9L, "100", 1, Map.of()));
+        handle(CONFIGURATION, deleted, 12L);
+        assertFalse(element(WorkElementType.PROFILE, id).isEnabled());
+
+        handle(CONFIGURATION, profile(id, "P-DEL", track, 9L, "100", 1, Map.of()), 11L);
+        assertFalse(element(WorkElementType.PROFILE, id).isEnabled(), "An update older than the deletion does not resurrect it");
+
+        // Un borrado cuya via ya no existe llega sin ella: basta con el id.
+        long orphan = randomId();
+        handle(CONFIGURATION, profile(orphan, "P-ORPHAN", track, 9L, "120", 2, Map.of()), 13L);
+        Map<String, Object> bare = new HashMap<>();
+        bare.put("id", orphan);
+        bare.put("track", null);
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(orphan), "deleted", bare), 14L);
+        assertFalse(element(WorkElementType.PROFILE, orphan).isEnabled());
+    }
+
+    @Test
+    void aDeletedTrackDisablesEverythingOnItAtOnce() {
+        long track = randomId();
+        long other = randomId();
+        long profileId = randomId();
+        long cantileverId = randomId();
+        long insulator = randomId();
+        long elsewhere = randomId();
+        handle(CONFIGURATION, profile(profileId, "P-T", track, 9L, "100", 1, Map.of("cantilevers", List.of(Map.of("id", cantileverId)))), 1L);
+        handle(CONFIGURATION, event("section-insulator", insulator, "created", Map.of("id", insulator, "name", "SI-T", "track", Map.of("id", track))), 2L);
+        handle(CONFIGURATION, profile(elsewhere, "P-O", other, 9L, "100", 1, Map.of()), 3L);
+
+        handle(CONFIGURATION, event("track", track, "updated", Map.of("id", track, "name", "renamed")), 4L);
+        assertTrue(element(WorkElementType.PROFILE, profileId).isEnabled(), "Only its deletion says something here");
+
+        handle(CONFIGURATION, event("track", track, "deleted", Map.of("id", track)), 5L);
+
+        assertFalse(element(WorkElementType.PROFILE, profileId).isEnabled());
+        assertFalse(element(WorkElementType.CANTILEVER, cantileverId).isEnabled());
+        assertFalse(element(WorkElementType.SECTION_INSULATOR, insulator).isEnabled());
+        assertTrue(element(WorkElementType.PROFILE, elsewhere).isEnabled(), "Another track is untouched");
+        assertEquals(5L, element(WorkElementType.PROFILE, profileId).getSourceSequenceNumber(), "The watermark advances with it");
+    }
+
+    @Test
+    void aProfileEventWithoutWhatNeverLacksFailsSoThatItEndsInTheDeadLetterQueue() {
+        long id = randomId();
+        Map<String, Object> values = new HashMap<>();
+        values.put("id", id);
+        values.put("profileId", "P-BAD");
+        assertThrows(IllegalArgumentException.class,
+                () -> handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(id), "updated", values), 1L));
+        assertTrue(elements.findByTypeAndSourceEntityId(WorkElementType.PROFILE, id).isEmpty());
+    }
+
+    @Test
+    void theElementsOfATrackAreListedInTheirPhysicalOrder() {
+        long track = randomId();
+        long third = randomId();
+        long first = randomId();
+        long second = randomId();
+        handle(CONFIGURATION, profile(third, "P-3", track, 9L, "100", 3, Map.of()), 1L);
+        handle(CONFIGURATION, profile(first, "P-1", track, 9L, "300", 1, Map.of()), 2L);
+        handle(CONFIGURATION, profile(second, "P-2", track, 9L, "200", 2, Map.of()), 3L);
+
+        List<String> codes = elementService.search(null, WorkElementType.PROFILE, track, null, true,
+                        PageRequest.of(0, 10, org.springframework.data.domain.Sort.by("orderInTrack", "kp", "id")))
+                .content().stream().map(element -> element.code()).toList();
+
+        assertEquals(List.of("P-1", "P-2", "P-3"), codes);
+        assertEquals(1, elementService.search("p-2", null, track, null, null, PageRequest.of(0, 10)).content().size());
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Quien construye: los equipos de mto-resources
+    // ------------------------------------------------------------------------------------------------
+
+    /** El ejemplo que versiona mto-resources es de un equipo de mantenimiento: aqui no se guarda. */
+    @Test
+    void theTeamExampleOfResourcesIsOfMaintenanceAndIsNotKept() throws IOException {
+        IncomingEvent event = teamExample("updated");
+        assertEquals("MAINTENANCE", event.values().get("discipline"));
+
+        handle(RESOURCES, event, null);
+
+        assertTrue(teamRows.findById(UUID.fromString(event.entityId())).isEmpty());
+    }
+
+    /** El mismo ejemplo, de construccion: el equipo con su jefe, sus linemen, sus paquetes y quien figura en el. */
+    @Test
+    void aConstructionTeamIsKeptWithItsCrewItsPackagesAndItsUsernames() throws IOException {
+        IncomingEvent example = teamExample("updated");
+        UUID id = UUID.randomUUID();
+        Map<String, Object> values = new HashMap<>(example.values());
+        values.put("discipline", "CONSTRUCTION");
+        values.put("code", "CT-" + id.toString().substring(0, 8));
+
+        handle(RESOURCES, new IncomingEvent("team", id.toString(), "created", values), 7L);
+
+        TeamResponse team = teams.findById(id);
+        assertEquals(values.get("code"), team.code());
+        assertTrue(team.active());
+        assertEquals(List.of(4L, 5L, 6L), team.executionPackageIds());
+        assertEquals("Yossi Cohen", team.leader().fullName());
+        assertEquals("equipo.supervisor", team.supervisor().username());
+        assertEquals("CHIEF_SUPERVISOR", team.chiefSupervisor().category());
+        assertEquals(4, team.members().size());
+        assertEquals(5, team.crew().size(), "The leader and the four linemen");
+        assertEquals("RR-07", team.defaultVehicleCode());
+
+        ProductionTeam row = teamRows.findById(id).orElseThrow();
+        assertEquals(Set.of("equipo.jefe", "equipo.supervisor", "equipo.jefe-supervisores", "equipo.operario"), Set.copyOf(row.getUsernames()));
+        assertTrue(row.worksIn(5L));
+        assertFalse(row.worksIn(9L));
+        assertTrue(teamRows.findActiveByUsername("equipo.operario").stream().anyMatch(found -> found.getId().equals(id)));
+        assertTrue(teams.findAll(true, 5L).stream().anyMatch(found -> found.id().equals(id)));
+        assertTrue(teams.findAll(true, 9L).stream().noneMatch(found -> found.id().equals(id)));
+    }
+
+    @Test
+    void aTeamThatIsDeactivatedOrLeavesConstructionStopsBeingActive() throws IOException {
+        Map<String, Object> values = new HashMap<>(teamExample("updated").values());
+        values.put("discipline", "CONSTRUCTION");
+        UUID deactivated = UUID.randomUUID();
+        UUID moved = UUID.randomUUID();
+        handle(RESOURCES, new IncomingEvent("team", deactivated.toString(), "created", values), 1L);
+        handle(RESOURCES, new IncomingEvent("team", moved.toString(), "created", values), 2L);
+
+        handle(RESOURCES, new IncomingEvent("team", deactivated.toString(), "deactivated", values), 3L);
+        assertFalse(teams.findById(deactivated).active());
+
+        Map<String, Object> maintenance = new HashMap<>(values);
+        maintenance.put("discipline", "MAINTENANCE");
+        handle(RESOURCES, new IncomingEvent("team", moved.toString(), "updated", maintenance), 4L);
+        assertFalse(teams.findById(moved).active(), "It was known here: now it is not a construction team");
+
+        handle(RESOURCES, new IncomingEvent("team", moved.toString(), "updated", values), 3L);
+        assertFalse(teams.findById(moved).active(), "An older event does not bring it back");
+        assertThrows(NotFoundException.class, () -> teams.findById(UUID.randomUUID()));
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // El catalogo de actividades
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * Los equipos de compensacion aplican solo donde se ancla la catenaria (lo dicen los codigos de anclaje del
+     * perfil), y el macizo de anclaje, solo donde hay macizo: un seccionamiento o un anclaje de retorno no cuentan.
+     */
+    @Test
+    void theTensioningDevicesApplyOnlyWhereTheCatenaryIsAnchored() {
+        long ep = randomId();
+        long track = randomId();
+        long anchored = randomId();
+        long overlap = randomId();
+        handle(CONFIGURATION, profile(anchored, "A-1", track, ep, "1000", 1, Map.of("anchorages", List.of(Map.of("id", 1, "code", "CP+AnMC")),
+                "anchorageFoundation", Map.of("id", 7, "code", "AnMC"))), null);
+        handle(CONFIGURATION, profile(overlap, "P-2", track, ep, "1060", 2, Map.of("anchorages", List.of(Map.of("id", 2, "code", "IO"),
+                Map.of("id", 3, "code", "AnRW")))), null);
+
+        ProgressSummaryResponse summary = progress.summary(ep);
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "TENSIONING_DEVICES").total()), "Only the profile with CP+AnMC");
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "ANCHOR_FOUNDATION").total()), "Only the one with an anchor foundation");
+        assertTrue(element(WorkElementType.PROFILE, anchored).admits(WorkApplicability.WITH_TENSIONING));
+        assertFalse(element(WorkElementType.PROFILE, overlap).admits(WorkApplicability.WITH_TENSIONING));
+        assertFalse(element(WorkElementType.PROFILE, overlap).admits(WorkApplicability.WITH_ANCHORAGE));
+
+        UUID team = constructionTeam(ep);
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null));
+        assertEquals(1, add(report.id(), "TENSIONING_DEVICES", element(WorkElementType.PROFILE, anchored).getId()).size());
+        assertThrows(ValidationException.class, () -> add(report.id(), "TENSIONING_DEVICES", element(WorkElementType.PROFILE, overlap).getId()),
+                "A profile where the catenary is not anchored has no tensioning device");
+    }
+
+    @Test
+    void theCatalogueIsSeededInTheOrderOfTheWorks() {
+        List<ActivityResponse> catalogue = activities.findAll();
+
+        List<String> codes = catalogue.stream().map(ActivityResponse::code).toList();
+        assertTrue(codes.containsAll(List.of("SETTING_OUT", "FOUNDATION_EXCAVATION", "FOUNDATION_CONCRETE", "ANCHOR_FOUNDATION",
+                "POLE_ERECTION", "PORTAL", "POLE_DRESSING", "CANTILEVER_ASSEMBLY", "FEEDER_STRINGING", "MESSENGER_STRINGING",
+                "CONTACT_WIRE_STRINGING", "DROPPERS", "ADJUSTMENT", "DISCONNECTORS", "SECTION_INSULATORS", "EARTHING", "FINAL_CHECK",
+                "CANTILEVER_PREASSEMBLY", "TENSIONING_DEVICES", "CANTILEVER_ADJUSTMENT")));
+        assertEquals(20, catalogue.size());
+        // Como las instrucciones de montaje: la mensula se construye en taller, se monta y, con la catenaria ya
+        // pendolada, se repasa; los equipos de compensacion van antes de tender.
+        assertTrue(codes.indexOf("CANTILEVER_PREASSEMBLY") < codes.indexOf("CANTILEVER_ASSEMBLY"));
+        assertTrue(codes.indexOf("TENSIONING_DEVICES") < codes.indexOf("MESSENGER_STRINGING"));
+        assertTrue(codes.indexOf("DROPPERS") < codes.indexOf("CANTILEVER_ADJUSTMENT"));
+        assertEquals(WorkApplicability.WITH_TENSIONING, activities.findByCode("TENSIONING_DEVICES").applicability());
+
+        ActivityResponse concrete = activities.findByCode("foundation_concrete");
+        assertEquals(WorkScope.PROFILE, concrete.scope());
+        assertEquals(WorkApplicability.WITH_FOUNDATION, concrete.applicability());
+        assertEquals(WorkUnit.UNIT, concrete.unit());
+        ActivityResponse stringing = activities.findByCode("CONTACT_WIRE_STRINGING");
+        assertEquals(WorkScope.WIRE_RUN, stringing.scope());
+        assertEquals(WorkUnit.METRE, stringing.unit());
+        assertEquals(WorkScope.CANTILEVER, activities.findByCode("CANTILEVER_ASSEMBLY").scope());
+        assertThrows(NotFoundException.class, () -> activities.findByCode("NO_SUCH_ACTIVITY"));
+    }
+
+    @Test
+    void anActivityChangesItsNameOrderWeightAndWhetherItIsActiveWithTheVersionRead() {
+        ActivityResponse read = activities.findByCode("EARTHING");
+
+        ActivityResponse changed = activities.patch("EARTHING", MergePatch.of(new ActivityUpdateRequest(null, null, new BigDecimal("1.50"),
+                null, read.version())));
+
+        assertEquals(0, new BigDecimal("1.50").compareTo(changed.weight()));
+        assertEquals(read.name(), changed.name(), "What does not travel is not touched");
+        assertEquals(read.version() + 1, changed.version());
+        assertThrows(StaleVersionException.class, () -> activities.patch("EARTHING",
+                MergePatch.of(new ActivityUpdateRequest("Otro nombre", null, null, null, read.version()))));
+        assertThrows(ValidationException.class, () -> activities.patch("EARTHING",
+                new MergePatch<>(new ActivityUpdateRequest(null, null, null, null, changed.version()), Set.of("name"))));
+        assertFalse(activities.findRevisions("EARTHING", PageRequest.of(0, 5)).content().isEmpty(), "Its change left a revision");
+
+        activities.patch("EARTHING", MergePatch.of(new ActivityUpdateRequest(null, null, read.weight(), null, changed.version())));
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Los cantones
+    // ------------------------------------------------------------------------------------------------
+
+    @Test
+    void aWireRunIsOfATrackAndItsLengthIsTheDistanceBetweenItsKpUnlessSaid() {
+        long track = randomId();
+        handle(CONFIGURATION, profile(randomId(), "P-W", track, 31L, "1000", 1, Map.of()), 1L);
+
+        WireRunResponse byKp = wireRuns.create(new WireRunRequest(" c-01 ", track, new BigDecimal("1000"), new BigDecimal("2225.5"), null, " "));
+        WireRunResponse said = wireRuns.create(new WireRunRequest("C-02", track, new BigDecimal("2225.5"), new BigDecimal("3400"),
+                new BigDecimal("1180.250"), "Sobre el viaducto"));
+
+        assertEquals("C-01", byKp.code());
+        assertEquals(0, new BigDecimal("1225.5").compareTo(byKp.lengthM()));
+        assertNull(byKp.notes());
+        assertEquals(31L, byKp.executionPackageId(), "The package of its track, which its profiles say");
+        assertEquals(0, new BigDecimal("1180.250").compareTo(said.lengthM()));
+
+        assertThrows(DuplicateCodeException.class, () -> wireRuns.create(new WireRunRequest("c-01", track, BigDecimal.ONE, BigDecimal.TEN, null, null)));
+        assertThrows(ValidationException.class, () -> wireRuns.create(new WireRunRequest("C-03", track, BigDecimal.TEN, BigDecimal.ONE, null, null)));
+        assertThrows(ValidationException.class, () -> wireRuns.create(new WireRunRequest("C-04", track, BigDecimal.TEN, BigDecimal.TEN, null, null)),
+                "Two equal kp and no length");
+        assertEquals("C-01", wireRuns.create(new WireRunRequest("C-01", randomId(), BigDecimal.ONE, BigDecimal.TEN, null, null)).code(),
+                "The code is unique within its track");
+
+        assertEquals(List.of("C-01", "C-02"), wireRuns.search(null, track, true, PageRequest.of(0, 10,
+                org.springframework.data.domain.Sort.by("startKp", "id"))).content().stream().map(WireRunResponse::code).toList());
+    }
+
+    @Test
+    void aWireRunIsPatchedWithTheVersionReadAndItsHistoryIsKept() {
+        long track = randomId();
+        WireRunResponse created = wireRuns.create(new WireRunRequest("C-10", track, new BigDecimal("0"), new BigDecimal("900"), null, "nota"));
+
+        WireRunResponse patched = wireRuns.patch(created.id(), new MergePatch<>(
+                new WireRunUpdateRequest(null, null, null, new BigDecimal("912.4"), null, null, created.version()), Set.of("notes")));
+
+        assertEquals(0, new BigDecimal("912.4").compareTo(patched.lengthM()));
+        assertNull(patched.notes(), "Emptied by the patch");
+        assertEquals("C-10", patched.code());
+        assertThrows(StaleVersionException.class, () -> wireRuns.patch(created.id(),
+                MergePatch.of(new WireRunUpdateRequest(null, null, null, BigDecimal.ONE, null, null, created.version()))));
+        assertThrows(ValidationException.class, () -> wireRuns.patch(created.id(), new MergePatch<>(
+                new WireRunUpdateRequest(null, null, null, null, null, null, patched.version()), Set.of("lengthM"))), "Its length cannot be emptied");
+        assertThrows(ValidationException.class, () -> wireRuns.patch(created.id(),
+                MergePatch.of(new WireRunUpdateRequest(null, new BigDecimal("950"), null, null, null, null, patched.version()))),
+                "Its start after its end");
+
+        assertEquals(2, wireRuns.findRevisions(created.id(), PageRequest.of(0, 10)).content().size());
+
+        wireRuns.delete(created.id());
+        assertThrows(NotFoundException.class, () -> wireRuns.findById(created.id()));
+    }
+
+    /** La propuesta sale de los perfiles con anclaje de la via, en su orden fisico; no guarda nada. */
+    @Test
+    void theWireRunsOfATrackAreProposedFromItsAnchorages() {
+        long track = randomId();
+        Map<String, Object> mid = Map.of("anchorages", List.of(Map.of("id", 1, "code", "CP+AnMC")));
+        Map<String, Object> feeder = Map.of("anchorages", List.of(Map.of("id", 2, "code", "AnFW")));
+        handle(CONFIGURATION, profile(randomId(), "A-1", track, 9L, "1000", 1, mid), 1L);
+        handle(CONFIGURATION, profile(randomId(), "P-2", track, 9L, "1060", 2, Map.of()), 2L);
+        handle(CONFIGURATION, profile(randomId(), "F-3", track, 9L, "1400", 3, feeder), 3L);
+        handle(CONFIGURATION, profile(randomId(), "A-4", track, 9L, "2200", 4, mid), 4L);
+
+        // Sin codigo, los anclajes de la catenaria: el de feeder no delimita un canton.
+        List<WireRunProposal> catenary = wireRuns.propose(track, null);
+        assertEquals(List.of("A-1 > A-4"), catenary.stream().map(run -> run.startProfile() + " > " + run.endProfile()).toList());
+        assertNull(catenary.getFirst().warning());
+        assertTrue(wireRuns.propose(track, "AnFW").isEmpty(), "One feeder anchorage alone gives no run");
+
+        List<WireRunProposal> tension = wireRuns.propose(track, "anmc");
+        assertEquals(1, tension.size(), "Only the anchorages of the messenger and the contact wire");
+        assertEquals("A-1", tension.getFirst().startProfile());
+        assertEquals("A-4", tension.getFirst().endProfile());
+        assertEquals(0, new BigDecimal("1200").compareTo(tension.getFirst().lengthM()));
+        assertFalse(tension.getFirst().exists());
+        assertTrue(wireRuns.search(null, track, null, PageRequest.of(0, 10)).content().isEmpty(), "Nothing was saved");
+
+        wireRuns.create(new WireRunRequest(tension.getFirst().code(), track, tension.getFirst().startKp(), tension.getFirst().endKp(), null, null));
+        assertTrue(wireRuns.propose(track, "AnMC").getFirst().exists(), "Now there is one with those kp");
+        assertTrue(wireRuns.propose(randomId(), null).isEmpty(), "A track nobody knows");
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Los partes diarios y el avance
+    // ------------------------------------------------------------------------------------------------
+
+    /** El dia entero de un equipo: nace el parte con su dotacion, se registra, se envia, cuenta, y se aprueba. */
+    @Test
+    void aDailyReportIsBornWithTheCrewRecordsProgressAndCountsOnceSubmitted() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 4);
+
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, " Macizos del tramo 1 ", null));
+
+        assertTrue(report.code().matches("PR-\\d{6}"));
+        assertEquals(DailyReportStatus.DRAFT, report.status());
+        assertEquals("Macizos del tramo 1", report.notes());
+        assertEquals(5, report.people().size(), "The leader and the four linemen of the team");
+        assertEquals(ReportPersonRole.LEADER, report.people().getFirst().role());
+        assertEquals(0, new BigDecimal("40").compareTo(report.personHours()), "Eight hours each");
+
+        List<ProgressEntryResponse> recorded = reports.addEntries(report.id(),
+                new ProgressEntriesRequest("foundation_concrete", profiles.subList(0, 2), null, null, "Hormigon HA-25"));
+
+        assertEquals(2, recorded.size());
+        assertEquals("FOUNDATION_CONCRETE", recorded.getFirst().activityCode());
+        assertEquals(WorkUnit.UNIT, recorded.getFirst().unit());
+        assertEquals(0, BigDecimal.ONE.compareTo(recorded.getFirst().quantity()));
+        assertNotNull(recorded.getFirst().warning(), "The excavation is not recorded: a warning, not a refusal");
+        assertTrue(recorded.getFirst().warning().contains("Excavaci"));
+
+        // En borrador esta registrado, pero todavia no cuenta.
+        ActivityProgressResponse before = activity(progress.summary(ep), "FOUNDATION_CONCRETE");
+        assertEquals(0, new BigDecimal("4").compareTo(before.total()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(before.done()));
+        assertEquals(TrackProgressResponse.CellState.DRAFT, cell(track, profiles.get(0), "FOUNDATION_CONCRETE").state());
+        assertEquals(TrackProgressResponse.CellState.PENDING, cell(track, profiles.get(2), "FOUNDATION_CONCRETE").state());
+
+        DailyReportResponse submitted = reports.submit(report.id());
+
+        assertEquals(DailyReportStatus.SUBMITTED, submitted.status());
+        assertNotNull(submitted.submittedAt());
+        ActivityProgressResponse after = activity(progress.summary(ep), "FOUNDATION_CONCRETE");
+        assertEquals(0, new BigDecimal("2").compareTo(after.done()));
+        assertEquals(0, new BigDecimal("2").compareTo(after.pending()));
+        assertEquals(0, new BigDecimal("0.5").compareTo(after.ratio()));
+        TrackProgressResponse.Cell done = cell(track, profiles.get(0), "FOUNDATION_CONCRETE");
+        assertEquals(TrackProgressResponse.CellState.DONE, done.state());
+        assertEquals(report.code(), done.reportCode());
+
+        DomainEvent event = eventsOf(report.id()).getLast();
+        assertEquals("submitted", event.eventName());
+        assertEquals(report.code(), event.values().get("code"));
+        assertEquals(2L, event.values().get("entries"));
+        assertEquals(5L, event.values().get("people"));
+        assertEquals("equipo.jefe", ((Map<?, ?>) event.values().get("leader")).get("username"));
+
+        assertThrows(ReportRuleException.class, () -> reports.addEntries(report.id(),
+                new ProgressEntriesRequest("FOUNDATION_CONCRETE", profiles.subList(2, 3), null, null, null)), "A submitted report is not edited");
+
+        DailyReportResponse approved = reports.approve(report.id());
+        assertEquals(DailyReportStatus.APPROVED, approved.status());
+        assertEquals("approved", eventsOf(report.id()).getLast().eventName());
+        assertThrows(ReportRuleException.class, () -> reports.reject(report.id(), "tarde"), "An approved report does not go back");
+        assertThrows(ReportRuleException.class, () -> reports.delete(report.id()));
+        assertFalse(reports.findRevisions(report.id(), PageRequest.of(0, 10)).content().isEmpty());
+    }
+
+    @Test
+    void onlyWhatAppliesAndIsOfThePackageOfTheReportIsRecorded() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        long bare = randomId();
+        long foreign = randomId();
+        long cantilever = randomId();
+        handle(CONFIGURATION, profile(bare, "P-BARE", track, ep, "10", 1, Map.of("cantilevers", List.of(Map.of("id", cantilever)))), 1L);
+        handle(CONFIGURATION, profile(foreign, "P-FOREIGN", randomId(), randomId(), "10", 1, Map.of("foundation", Map.of("id", 1, "code", "M1"))), 2L);
+        UUID bareId = element(WorkElementType.PROFILE, bare).getId();
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null)).id();
+
+        assertThrows(ValidationException.class, () -> add(report, "FOUNDATION_CONCRETE", bareId), "It has no foundation");
+        assertThrows(ValidationException.class, () -> add(report, "FOUNDATION_CONCRETE", element(WorkElementType.PROFILE, foreign).getId()),
+                "Of another execution package");
+        assertThrows(ValidationException.class, () -> add(report, "CANTILEVER_ASSEMBLY", bareId), "A cantilever activity on a profile");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("POLE_ERECTION", List.of(bareId, bareId), null, null, null)), "Twice in the list");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("POLE_ERECTION", List.of(bareId), null, new BigDecimal("2"), null)), "Units, not a quantity");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", List.of(bareId), null, null, null)), "Metres on a wire run");
+        assertThrows(NotFoundException.class, () -> add(report, "NO_SUCH", bareId));
+        assertThrows(NotFoundException.class, () -> add(report, "POLE_ERECTION", UUID.randomUUID()));
+
+        assertNull(add(report, "SETTING_OUT", bareId).getFirst().warning(), "The first activity has none before it");
+        assertNull(add(report, "POLE_ERECTION", bareId).getFirst().warning(), "Setting out is done, and the foundation does not apply");
+        assertEquals(1, add(report, "CANTILEVER_ASSEMBLY", element(WorkElementType.CANTILEVER, cantilever).getId()).size());
+        assertEquals(3, reports.findById(report).entries().size());
+    }
+
+    /** Un elemento se hace una vez por actividad, en cualquier parte: el segundo que lo registra recibe un 409. */
+    @Test
+    void anElementIsDoneOncePerActivityWhicheverReportRecordsIt() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID first = constructionTeam(ep);
+        UUID second = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 1);
+        UUID one = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, first, ep, null, null)).id();
+        UUID other = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, second, ep, null, null)).id();
+
+        add(one, "SETTING_OUT", profiles.getFirst());
+        ProgressRuleException again = assertThrows(ProgressRuleException.class, () -> add(other, "SETTING_OUT", profiles.getFirst()));
+        assertTrue(again.getMessage().contains(reports.findById(one).code()), "It says where it already is");
+
+        // Dos equipos a la vez sobre el mismo poste: el indice unico deja pasar a uno.
+        List<Throwable> failures = runAtOnce(
+                () -> add(one, "POLE_ERECTION", profiles.getFirst()),
+                () -> add(other, "POLE_ERECTION", profiles.getFirst()));
+        assertEquals(1, failures.size(), "Exactly one of the two is refused: " + failures);
+        assertEquals(1, reports.findById(one).entries().size() + reports.findById(other).entries().size() - 1);
+
+        // Quitar la linea deja el elemento libre otra vez.
+        UUID entry = reports.findById(one).entries().stream().filter(line -> line.activityCode().equals("SETTING_OUT")).findFirst().orElseThrow().id();
+        reports.deleteEntry(one, entry);
+        assertEquals(1, add(other, "SETTING_OUT", profiles.getFirst()).size());
+        assertThrows(NotFoundException.class, () -> reports.deleteEntry(one, entry));
+    }
+
+    /** Los metros de un canton admiten parciales y no pasan de su longitud, tampoco con dos partes a la vez. */
+    @Test
+    void theMetresRecordedOnAWireRunNeverPassItsLength() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID first = constructionTeam(ep);
+        UUID second = constructionTeam(ep);
+        profilesWithFoundation(track, ep, 1);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("0"), new BigDecimal("1000"), null, null));
+        WireRunResponse foreign = wireRuns.create(new WireRunRequest("C-01", randomId(), BigDecimal.ZERO, BigDecimal.TEN, null, null));
+        UUID one = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, first, ep, null, null)).id();
+        UUID other = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, second, ep, null, null)).id();
+
+        ProgressEntryResponse partial = reports.addEntries(one,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("400.5"), "Primera bobina")).getFirst();
+        assertEquals(WorkUnit.METRE, partial.unit());
+        assertEquals(run.id(), partial.wireRun().id());
+        assertThrows(ProgressRuleException.class, () -> reports.addEntries(other,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("599.501"), null)), "One millimetre too many");
+        assertThrows(ValidationException.class, () -> reports.addEntries(one,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, foreign.id(), BigDecimal.ONE, null)), "A wire run of another package");
+        assertThrows(ValidationException.class, () -> reports.addEntries(one,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), null, null)), "Without its metres");
+
+        // Cada actividad lleva su cuenta: el hilo de contacto parte de cero en el mismo canton.
+        List<Throwable> failures = runAtOnce(
+                () -> reports.addEntries(one, new ProgressEntriesRequest("CONTACT_WIRE_STRINGING", null, run.id(), new BigDecimal("600"), null)),
+                () -> reports.addEntries(other, new ProgressEntriesRequest("CONTACT_WIRE_STRINGING", null, run.id(), new BigDecimal("600"), null)));
+        assertEquals(1, failures.size(), "600 + 600 do not fit in 1000: " + failures);
+        assertTrue(failures.getFirst() instanceof ProgressRuleException, failures.toString());
+
+        reports.submit(one);
+        ActivityProgressResponse stringing = activity(progress.summary(ep), "MESSENGER_STRINGING");
+        assertEquals(WorkUnit.METRE, stringing.unit());
+        assertEquals(0, new BigDecimal("1000").compareTo(stringing.total()));
+        assertEquals(0, new BigDecimal("400.5").compareTo(stringing.done()));
+        TrackProgressResponse strip = progress.track(track);
+        TrackProgressResponse.Metres metres = strip.wireRuns().getFirst().metres().get("MESSENGER_STRINGING");
+        assertEquals(0, new BigDecimal("400.5").compareTo(metres.done()));
+        assertEquals(ep, strip.executionPackageId());
+
+        assertThrows(ProgressRuleException.class, () -> wireRuns.delete(run.id()), "It has progress on it");
+        WireRunResponse current = wireRuns.findById(run.id());
+        assertThrows(ProgressRuleException.class, () -> wireRuns.patch(run.id(), MergePatch.of(
+                new WireRunUpdateRequest(null, null, null, new BigDecimal("599"), null, null, current.version()))), "600 m are recorded on it");
+        assertEquals(0, new BigDecimal("600").compareTo(wireRuns.patch(run.id(), MergePatch.of(
+                new WireRunUpdateRequest(null, null, null, new BigDecimal("600"), null, null, current.version()))).lengthM()));
+        wireRuns.delete(foreign.id());
+    }
+
+    @Test
+    void aTeamHasOneReportPerDateAndShiftAndOnlyOfItsPackages() throws Exception {
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        LocalDate date = LocalDate.now().minusDays(3);
+        DailyReportResponse day = reports.create(new DailyReportRequest(date, WorkShift.DAY, team, ep, null, null));
+
+        ReportRuleException twice = assertThrows(ReportRuleException.class,
+                () -> reports.create(new DailyReportRequest(date, WorkShift.DAY, team, ep, null, null)));
+        assertTrue(twice.getMessage().contains(day.code()));
+        DailyReportResponse night = reports.create(new DailyReportRequest(date, WorkShift.NIGHT, team, ep, null, null));
+        assertThrows(ReportRuleException.class, () -> reports.patch(night.id(),
+                MergePatch.of(new DailyReportUpdateRequest(null, WorkShift.DAY, null, null, night.version()))), "It would be the second of the day");
+        assertThrows(ValidationException.class, () -> reports.create(new DailyReportRequest(date, WorkShift.DAY, team, randomId(), null, null)),
+                "The team does not work in that package");
+        assertThrows(NotFoundException.class, () -> reports.create(new DailyReportRequest(date, WorkShift.DAY, UUID.randomUUID(), ep, null, null)));
+
+        DailyReportResponse moved = reports.patch(night.id(), new MergePatch<>(
+                new DailyReportUpdateRequest(date.minusDays(1), null, null, "Lluvia", night.version()), Set.of("notes")));
+        assertEquals(date.minusDays(1), moved.reportDate());
+        assertEquals("Lluvia", moved.incidents());
+        assertThrows(StaleVersionException.class, () -> reports.patch(night.id(),
+                MergePatch.of(new DailyReportUpdateRequest(null, null, "x", null, night.version()))));
+
+        // Un equipo desactivado ya no tiene partes nuevos.
+        Map<String, Object> values = new HashMap<>(teamExample("updated").values());
+        values.put("discipline", "CONSTRUCTION");
+        handle(RESOURCES, new IncomingEvent("team", team.toString(), "deactivated", values), null);
+        assertThrows(ReportRuleException.class, () -> reports.create(new DailyReportRequest(date.minusDays(9), WorkShift.DAY, team, ep, null, null)));
+
+        reports.delete(day.id());
+        assertThrows(NotFoundException.class, () -> reports.findById(day.id()));
+    }
+
+    /** Un parte vacio solo se envia diciendo por que no se trabajo; rechazarlo lo devuelve a borrador y deja de contar. */
+    @Test
+    void anEmptyReportNeedsItsIncidentsAndARejectedOneStopsCounting() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 2);
+        UUID empty = reports.create(new DailyReportRequest(LocalDate.now().minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+
+        assertThrows(ReportRuleException.class, () -> reports.submit(empty), "Nothing done and no reason");
+        assertThrows(ReportRuleException.class, () -> reports.approve(empty), "Not submitted");
+        assertThrows(ReportRuleException.class, () -> reports.reject(empty, "motivo"), "Not submitted");
+        DailyReportResponse read = reports.findById(empty);
+        reports.patch(empty, MergePatch.of(new DailyReportUpdateRequest(null, null, null, "No se dio el corte de via", read.version())));
+        assertEquals(DailyReportStatus.SUBMITTED, reports.submit(empty).status());
+
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(report, "SETTING_OUT", profiles.get(0));
+        reports.submit(report);
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(progress.summary(ep), "SETTING_OUT").done()));
+
+        DailyReportResponse rejected = reports.reject(report, " Falta el segundo poste ");
+
+        assertEquals(DailyReportStatus.DRAFT, rejected.status());
+        assertEquals("Falta el segundo poste", rejected.rejectionReason());
+        assertNotNull(rejected.rejectedAt());
+        assertNull(rejected.submittedAt());
+        DomainEvent event = eventsOf(report).getLast();
+        assertEquals("rejected", event.eventName());
+        assertEquals("Falta el segundo poste", event.values().get("rejectionReason"));
+        assertEquals(0, BigDecimal.ZERO.compareTo(activity(progress.summary(ep), "SETTING_OUT").done()), "Back in a draft: it does not count");
+
+        add(report, "SETTING_OUT", profiles.get(1));
+        DailyReportResponse again = reports.submit(report);
+        assertNull(again.rejectionReason(), "Submitted again, the reason is settled");
+        assertEquals(0, new BigDecimal("2").compareTo(activity(progress.summary(ep), "SETTING_OUT").done()));
+    }
+
+    /** Quien trabajo es una copia editable: se quita al ausente, se ajustan las horas y se anade un refuerzo de otro equipo. */
+    @Test
+    void whoWorkedIsACopyOfTheCrewThatIsAdjustedAndTakesReinforcements() {
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        UUID otherTeam = constructionTeam(ep);
+        TeamResponse own = teams.findById(team);
+        UUID reinforcement = teams.findById(otherTeam).members().getFirst().personId();
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+
+        DailyReportResponse changed = reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(own.leader().personId(), new BigDecimal("10")),
+                new ReportPersonRequest(own.members().get(0).personId(), new BigDecimal("6.5")),
+                new ReportPersonRequest(reinforcement, new BigDecimal("4")))));
+
+        assertEquals(3, changed.people().size());
+        assertEquals(0, new BigDecimal("20.5").compareTo(changed.personHours()));
+        assertEquals(List.of(ReportPersonRole.LEADER, ReportPersonRole.LINEMAN, ReportPersonRole.REINFORCEMENT),
+                changed.people().stream().map(person -> person.role()).toList());
+        assertTrue(changed.version() > 0, "Changing who worked changes the report");
+
+        assertThrows(ValidationException.class, () -> reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(UUID.randomUUID(), BigDecimal.ONE)))), "Nobody knows that person");
+        assertThrows(ValidationException.class, () -> reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(reinforcement, BigDecimal.ONE), new ReportPersonRequest(reinforcement, BigDecimal.ONE)))));
+        assertEquals(3, reports.findById(report).people().size(), "A refused list changes nothing");
+    }
+
+    /** Tener el permiso no basta: quien figura en un equipo escribe los partes de sus equipos. */
+    @Test
+    void whoeverIsInAConstructionTeamWritesOnlyTheReportsOfTheirTeams() {
+        long ep = randomId();
+        String foreman = "encargado." + UUID.randomUUID().toString().substring(0, 8);
+        UUID own = constructionTeam(ep, foreman);
+        UUID foreign = constructionTeam(ep);
+
+        try {
+            actAs(foreman, SecurityRoles.PRODUCTION_WRITE);
+            UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, own, ep, null, "Parada por lluvia")).id();
+            ScopeDeniedException denied = assertThrows(ScopeDeniedException.class,
+                    () -> reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, foreign, ep, null, null)));
+            assertTrue(denied.getMessage().contains(teams.findById(foreign).code()));
+            assertEquals(foreman, reports.submit(report).submittedBy());
+
+            // Otro usuario del mismo permiso que no figura en ningun equipo no tiene limite.
+            actAs("oficina.tecnica", SecurityRoles.PRODUCTION_WRITE);
+            UUID byOffice = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, foreign, ep, null, null)).id();
+
+            // El encargado no toca el parte de otro equipo; quien supervisa, si.
+            actAs(foreman.toUpperCase(), SecurityRoles.PRODUCTION_WRITE);
+            assertThrows(ScopeDeniedException.class, () -> reports.delete(byOffice), "The username is compared without case");
+            assertEquals(byOffice, reports.findById(byOffice).id(), "Reading is never limited");
+            actAs(foreman, SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_SUPERVISE);
+            reports.delete(byOffice);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
+    /** Un hito se cuenta una vez: la actividad que llega al 100 % en una via y en su paquete. */
+    @Test
+    void anActivityThatReachesItsWholeTrackAndPackageIsAMilestoneOnce() {
+        long ep = randomId();
+        long track = randomId();
+        long otherTrack = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 2);
+        List<UUID> others = profilesWithFoundation(otherTrack, ep, 1);
+        UUID first = reports.create(new DailyReportRequest(LocalDate.now().minusDays(2), WorkShift.DAY, team, ep, null, null)).id();
+        add(first, "SETTING_OUT", profiles.get(0));
+        reports.submit(first);
+        assertTrue(milestonesOf(ep).isEmpty(), "Half the track");
+
+        UUID second = reports.create(new DailyReportRequest(LocalDate.now().minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+        add(second, "SETTING_OUT", profiles.get(1));
+        reports.submit(second);
+
+        List<DomainEvent> reached = milestonesOf(ep);
+        assertEquals(1, reached.size(), "The track is finished, the package is not");
+        assertEquals("TRACK", reached.getFirst().values().get("scope"));
+        assertEquals(track, reached.getFirst().values().get("trackId"));
+        assertEquals("track-" + track + "-SETTING_OUT", reached.getFirst().entityId());
+        assertEquals("SETTING_OUT", ((Map<?, ?>) reached.getFirst().values().get("activity")).get("code"));
+        assertEquals(reports.findById(second).code(), reached.getFirst().values().get("reportCode"));
+
+        UUID third = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(third, "SETTING_OUT", others.getFirst());
+        reports.submit(third);
+
+        List<String> scopes = milestonesOf(ep).stream().map(event -> event.values().get("scope").toString()).toList();
+        assertEquals(List.of("TRACK", "TRACK", "PACKAGE"), scopes, "The other track and, with it, the whole package");
+
+        // Rechazar y volver a enviar no lo cuenta dos veces.
+        actAsSupervisor();
+        try {
+            reports.reject(third, "revisar");
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        reports.submit(third);
+        assertEquals(3, milestonesOf(ep).size());
+    }
+
+    /** Dos partes enviados a la vez que completan entre los dos una via: el hito sale, y una vez. */
+    @Test
+    void twoReportsSubmittedAtOnceThatFinishATrackBetweenThemReachTheMilestone() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID one = constructionTeam(ep);
+        UUID other = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 2);
+        UUID first = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, one, ep, null, null)).id();
+        UUID second = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, other, ep, null, null)).id();
+        add(first, "SETTING_OUT", profiles.get(0));
+        add(second, "SETTING_OUT", profiles.get(1));
+
+        List<Throwable> failures = runAtOnce(() -> reports.submit(first), () -> reports.submit(second));
+
+        assertTrue(failures.isEmpty(), failures.toString());
+        List<String> scopes = milestonesOf(ep).stream().map(event -> event.values().get("scope").toString()).sorted().toList();
+        assertEquals(List.of("PACKAGE", "TRACK"), scopes, "Each saw the other as a draft without the turn");
+    }
+
+    /** Lo previsto es lineal entre el inicio y el fin de la actividad en el paquete, y el panel dice como va. */
+    @Test
+    void theProgressIsComparedWithWhatWasPlannedForToday() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 4);
+        LocalDate today = LocalDate.now();
+
+        TargetResponse target = targets.put(ep, "setting_out", new TargetRequest(today.minusDays(9), today.plusDays(10), null));
+        assertEquals("SETTING_OUT", target.activityCode());
+        assertEquals(1, targets.findAll(ep).size());
+        assertThrows(ValidationException.class, () -> targets.put(ep, "SETTING_OUT", new TargetRequest(today, today.minusDays(1), null)));
+        assertThrows(StaleVersionException.class,
+                () -> targets.put(ep, "SETTING_OUT", new TargetRequest(today, today, target.version() + 5)));
+
+        ActivityProgressResponse nothingDone = activity(progress.summary(ep), "SETTING_OUT");
+        assertEquals(0, new BigDecimal("0.5").compareTo(nothingDone.plannedRatio()), "Ten of twenty days");
+        assertEquals(PlannedProgress.Status.BEHIND, nothingDone.status());
+        assertNull(activity(progress.summary(ep), "POLE_ERECTION").status(), "Without a target there is nothing to compare with");
+
+        UUID report = reports.create(new DailyReportRequest(today, WorkShift.DAY, team, ep, null, null)).id();
+        reports.addEntries(report, new ProgressEntriesRequest("SETTING_OUT", profiles.subList(0, 2), null, null, null));
+        reports.submit(report);
+        ProgressSummaryResponse half = progress.summary(ep);
+        assertEquals(PlannedProgress.Status.ON_TRACK, activity(half, "SETTING_OUT").status());
+        assertEquals(today, half.asOf());
+        assertNotNull(half.ratio());
+        assertEquals(0, new BigDecimal("0.5").compareTo(half.plannedRatio()));
+
+        TargetResponse earlier = targets.put(ep, "SETTING_OUT", new TargetRequest(today.plusDays(1), today.plusDays(20), target.version()));
+        assertEquals(PlannedProgress.Status.AHEAD, activity(progress.summary(ep), "SETTING_OUT").status(), "It has not even started");
+        assertEquals(target.id(), earlier.id(), "Replaced, not duplicated");
+
+        targets.delete(ep, "SETTING_OUT");
+        assertTrue(targets.findAll(ep).isEmpty());
+        assertThrows(NotFoundException.class, () -> targets.delete(ep, "SETTING_OUT"));
+    }
+
+    /** El total pondera cada actividad por su peso, por via y por paquete; lo retirado en el origen deja de contar. */
+    @Test
+    void theTotalWeighsEachActivityAndWhatIsRemovedAtTheSourceStopsCounting() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        long kept = randomId();
+        long removed = randomId();
+        handle(CONFIGURATION, profile(kept, "P-KEPT", track, ep, "10", 1, Map.of()), 1L);
+        handle(CONFIGURATION, profile(removed, "P-REMOVED", track, ep, "20", 2, Map.of()), 2L);
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(report, "SETTING_OUT", element(WorkElementType.PROFILE, kept).getId());
+        add(report, "SETTING_OUT", element(WorkElementType.PROFILE, removed).getId());
+        reports.submit(report);
+
+        // Replanteo (peso 1) entero, izado (4), vestido (3) y puesta a tierra (1) sin empezar: 1 de 9.
+        TrackProgressSummaryResponse summary = progress.byTrack(ep).stream().filter(row -> row.trackId().equals(track)).findFirst().orElseThrow();
+        assertEquals(ep, summary.executionPackageId());
+        assertEquals(0, new BigDecimal("0.1111").compareTo(summary.ratio()));
+        assertEquals(0, new BigDecimal("0.1111").compareTo(progress.summary(ep).ratio()));
+        assertEquals(List.of("SETTING_OUT", "POLE_ERECTION", "POLE_DRESSING", "EARTHING"),
+                summary.activities().stream().map(count -> count.activityCode()).toList(), "Only what has something to do on the track");
+
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(removed), "deleted",
+                profileValues(removed, "P-REMOVED", track, ep, "20", 2, Map.of())), 3L);
+
+        ActivityProgressResponse settingOut = activity(progress.summary(ep), "SETTING_OUT");
+        assertEquals(0, BigDecimal.ONE.compareTo(settingOut.total()), "The removed one is out of the total");
+        assertEquals(0, BigDecimal.ONE.compareTo(settingOut.done()));
+        TrackProgressResponse strip = progress.track(track);
+        TrackProgressResponse.Element gone = strip.elements().stream().filter(element -> element.code().equals("P-REMOVED")).findFirst().orElseThrow();
+        assertFalse(gone.enabled(), "Shown, because something was recorded on it");
+        assertEquals(TrackProgressResponse.CellState.DONE, gone.cells().get("SETTING_OUT").state());
+        assertEquals(2, reports.findById(report).entries().size(), "What was recorded is not deleted");
+        assertFalse(reports.findById(report).entries().stream().filter(entry -> entry.element().code().equals("P-REMOVED")).findFirst()
+                .orElseThrow().element().enabled());
+    }
+
+    @Test
+    void theListOfReportsSaysHowMuchEachHasAndThePerformanceOfEachTeam() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> profiles = profilesWithFoundation(track, ep, 3);
+        LocalDate today = LocalDate.now();
+        UUID yesterday = reports.create(new DailyReportRequest(today.minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+        reports.addEntries(yesterday, new ProgressEntriesRequest("SETTING_OUT", profiles.subList(0, 2), null, null, null));
+        reports.submit(yesterday);
+        UUID now = reports.create(new DailyReportRequest(today, WorkShift.DAY, team, ep, null, null)).id();
+        add(now, "SETTING_OUT", profiles.get(2));
+        reports.submit(now);
+        UUID draft = reports.create(new DailyReportRequest(today, WorkShift.NIGHT, team, ep, null, null)).id();
+
+        List<DailyReportSummaryResponse> listed = reports.search(null, team, ep, null, null, today.minusDays(1), today,
+                PageRequest.of(0, 10, org.springframework.data.domain.Sort.by(org.springframework.data.domain.Sort.Direction.DESC, "reportDate", "id"))).content();
+        assertEquals(3, listed.size());
+        DailyReportSummaryResponse first = listed.stream().filter(row -> row.id().equals(yesterday)).findFirst().orElseThrow();
+        assertEquals(2, first.entries());
+        assertEquals(5, first.people());
+        assertEquals(0, new BigDecimal("40").compareTo(first.personHours()));
+        assertEquals(1, reports.search(null, team, null, DailyReportStatus.DRAFT, WorkShift.NIGHT, null, null, PageRequest.of(0, 10)).content().size());
+        assertEquals(draft, reports.search(reports.findById(draft).code().toLowerCase(), null, null, null, null, null, null,
+                PageRequest.of(0, 10)).content().getFirst().id());
+
+        TeamPerformanceResponse performance = progress.byTeam(ep, today.minusDays(1), today).stream()
+                .filter(row -> row.teamId().equals(team)).findFirst().orElseThrow();
+        assertEquals("SETTING_OUT", performance.activityCode());
+        assertEquals(0, new BigDecimal("3").compareTo(performance.quantity()));
+        assertEquals(2, performance.days());
+        assertEquals(0, new BigDecimal("1.5").compareTo(performance.perDay()));
+        assertEquals(0, new BigDecimal("80").compareTo(performance.personHours()), "Two days of five people at eight hours");
+        assertTrue(progress.byTeam(ep, today.plusDays(1), null).isEmpty());
+    }
+
+    // ------------------------------------------------------------------------------------------------
+
+    private void handle(String source, IncomingEvent event, Long sequenceNumber) {
+        IncomingEventHandler handler = handlers.stream()
+                .filter(candidate -> candidate.sourceService().equals(source) && candidate.entityName().equals(event.entityName()))
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("No handler for " + source + " " + event.entityName()));
+        handler.handle(event, new IncomingEventContext(source, sequenceNumber, UUID.randomUUID().toString()));
+    }
+
+    private WorkElement element(WorkElementType type, Long id) {
+        return elements.findByTypeAndSourceEntityId(type, id).orElseThrow(() -> new AssertionError(type + " " + id + " is not kept"));
+    }
+
+    private static long id(IncomingEvent event) {
+        return ((Number) event.values().get("id")).longValue();
+    }
+
+    private IncomingEvent masterDataExample(String entity) throws IOException {
+        try (InputStream body = BusinessLayerTest.class.getResourceAsStream("/contracts/mto-configuration/master-data-" + entity + "-updated.json")) {
+            return json.readValue(Objects.requireNonNull(body), MasterDataChangedMessage.class).toIncomingEvent().data();
+        }
+    }
+
+    private IncomingEvent teamExample(String event) throws IOException {
+        try (InputStream body = BusinessLayerTest.class.getResourceAsStream("/contracts/mto-resources/team-" + event + ".json")) {
+            return json.readValue(Objects.requireNonNull(body), IncomingEventMessage.class).data();
+        }
+    }
+
+    private static IncomingEvent profile(long id, String code, long trackId, Long executionPackageId, String kp, int order,
+                                         Map<String, Object> extras) {
+        return new IncomingEvent("profile", String.valueOf(id), "updated", profileValues(id, code, trackId, executionPackageId, kp, order, extras));
+    }
+
+    private static Map<String, Object> profileValues(long id, String code, long trackId, Long executionPackageId, String kp, int order,
+                                                     Map<String, Object> extras) {
+        Map<String, Object> track = new HashMap<>();
+        track.put("id", trackId);
+        track.put("name", "TRACK " + trackId);
+        track.put("enabled", true);
+        track.put("stationIds", List.of());
+        track.put("executionPackageId", executionPackageId);
+        Map<String, Object> values = new HashMap<>();
+        values.put("id", id);
+        values.put("profileId", code);
+        values.put("kp", new BigDecimal(kp));
+        values.put("orderInTrack", order);
+        values.put("track", track);
+        values.put("anchorages", List.of());
+        values.put("sectionings", List.of());
+        values.put("cantilevers", List.of());
+        values.putAll(extras);
+        return values;
+    }
+
+    private static IncomingEvent cantilever(long id, String typeCode, long profileId, long trackId, String kp, String eventName) {
+        return event("cantilever", id, eventName, Map.of("id", id, "cantileverType", Map.of("id", 1, "code", typeCode),
+                "profile", Map.of("id", profileId, "profileId", "P", "kp", new BigDecimal(kp), "trackId", trackId)));
+    }
+
+    private static IncomingEvent event(String entity, long id, String eventName, Map<String, Object> values) {
+        return new IncomingEvent(entity, String.valueOf(id), eventName, values);
+    }
+
+    /** Un equipo de construccion con el jefe y los cuatro linemen del ejemplo de mto-resources, en ese paquete. */
+    // ------------------------------------------------------------------------------------------------
+    // El material de un parte y su salida de mto-stock
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * El material se apunta en el borrador con la copia de como lo tiene el almacen, y no sale de el hasta que
+     * el parte se envia: entonces cada linea es una salida contra el proyecto del paquete (EP-id), con el
+     * codigo del parte como referencia y la propia linea como clave de idempotencia. Lo que ya salio no vuelve a
+     * pedirse.
+     */
+    @Test
+    void theMaterialOfAReportLeavesTheWarehouseOnceWhenItIsSubmitted() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            List<UUID> profiles = profilesWithFoundation(randomId(), ep, 1);
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
+            UUID material = UUID.randomUUID();
+            UUID warehouse = UUID.randomUUID();
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null));
+            add(report.id(), "SETTING_OUT", profiles.getFirst());
+
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(material, warehouse, new BigDecimal("12.500000"), " Macizo 1 "));
+
+            assertEquals(MaterialSyncStatus.PENDING, line.stockStatus());
+            assertEquals(List.of("HA-25", "Hormigon HA-25", "m3", "Macizo 1"),
+                    List.of(line.materialCode(), line.materialName(), line.unitOfMeasure(), line.notes()));
+            assertTrue(stock.outputs.isEmpty(), "Nothing leaves the warehouse while the report is a draft");
+            assertThrows(ReportRuleException.class, () -> materials.sync(report.id(), line.id()), "A draft does not sync");
+            assertEquals(1, reports.findById(report.id()).materials().size());
+            assertTrue(reports.findById(report.id()).version() > report.version(), "Touching its materials touches the report");
+
+            reports.submit(report.id());
+            materials.syncReport(report.id());
+
+            MaterialUsageResponse synced = reports.findById(report.id()).materials().getFirst();
+            assertEquals(MaterialSyncStatus.SYNCED, synced.stockStatus());
+            assertNotNull(synced.syncedAt());
+            assertEquals(List.of(new FakeStockClient.Output(material, warehouse, project, new BigDecimal("12.500000"), report.code(), "Macizo 1",
+                    "mto-production:material-usage:" + line.id())), stock.outputs);
+
+            materials.syncReport(report.id());
+            assertEquals(MaterialSyncStatus.SYNCED, materials.sync(report.id(), line.id()).stockStatus());
+            assertEquals(1, stock.outputs.size(), "What already left is not asked for again");
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /**
+     * Un almacen que no contesta deja la linea FAILED, y uno que dice que no, REJECTED con su codigo y su
+     * motivo; ninguno de los dos deshace el envio del parte, y la linea se reintenta con la misma clave. Un
+     * parte devuelto a borrador conserva lo que ya salio: esa linea no se quita.
+     */
+    @Test
+    void aWarehouseThatDoesNotAnswerOrSaysNoLeavesTheLineToRetryAndNeverUndoesTheReport() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            List<UUID> profiles = profilesWithFoundation(randomId(), ep, 1);
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null));
+            add(report.id(), "SETTING_OUT", profiles.getFirst());
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            MaterialUsageResponse spare = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+            materials.delete(report.id(), spare.id());
+
+            stock.next = new StockUnavailableException("mto-stock is unavailable");
+            reports.submit(report.id());
+            materials.syncReport(report.id());
+
+            DailyReportResponse submitted = reports.findById(report.id());
+            assertEquals(DailyReportStatus.SUBMITTED, submitted.status(), "The report is submitted all the same");
+            assertEquals(1, submitted.materials().size());
+            assertEquals(MaterialSyncStatus.FAILED, submitted.materials().getFirst().stockStatus());
+            assertTrue(submitted.materials().getFirst().stockError().contains("unavailable"));
+
+            stock.next = new StockRejectedException("Not enough stock: available 2, requested 10", 409, "STK-001", null);
+            MaterialUsageResponse rejected = materials.sync(report.id(), line.id());
+            assertEquals(MaterialSyncStatus.REJECTED, rejected.stockStatus());
+            assertEquals("STK-001", rejected.stockErrorCode());
+            assertEquals("Not enough stock: available 2, requested 10", rejected.stockError());
+            assertTrue(stock.outputs.isEmpty());
+
+            actAs("otro.jefe", SecurityRoles.PRODUCTION_WRITE);
+            constructionTeam(randomId(), "otro.jefe");
+            assertThrows(ScopeDeniedException.class, () -> materials.sync(report.id(), line.id()), "Only within the scope of whoever writes");
+
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            MaterialUsageResponse synced = materials.sync(report.id(), line.id());
+            assertEquals(MaterialSyncStatus.SYNCED, synced.stockStatus());
+            assertNull(synced.stockError());
+            assertNull(synced.stockErrorCode());
+            assertEquals("mto-production:material-usage:" + line.id(), stock.outputs.getFirst().idempotencyKey());
+            assertEquals(project, stock.outputs.getFirst().projectId());
+
+            actAsSupervisor();
+            reports.reject(report.id(), "Faltan los macizos");
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), line.id()), "Its material already left the warehouse");
+            assertThrows(NotFoundException.class, () -> materials.delete(report.id(), spare.id()));
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            assertThrows(ReportRuleException.class, () -> reports.delete(report.id()), "Nor the report that carries it");
+            assertEquals(1, reports.findById(report.id()).materials().size());
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /**
+     * Toda salida de una linea lleva el mismo cuerpo: sin el proyecto del paquete en el almacen no se pide (una
+     * salida sin proyecto repetida despues con el seria otra peticion con la misma clave), y la linea espera. Un
+     * almacen que no contesta para la pasada en la primera linea, y una linea sin respuesta no se quita ni deja
+     * borrar su parte: su salida pudo llegar. La rechazada si se quita.
+     */
+    @Test
+    void aLineWaitsForItsProjectAndOneWithoutAnAnswerIsNotRemoved() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Solo acopio"));
+            MaterialUsageResponse first = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+            MaterialUsageResponse second = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            MaterialUsageResponse third = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            reports.submit(report.id());
+
+            materials.syncReport(report.id());
+            assertEquals(0, stock.attempts.get(), "Without its project nothing is asked");
+            MaterialUsageResponse waiting = materials.sync(report.id(), first.id());
+            assertEquals(MaterialSyncStatus.FAILED, waiting.stockStatus());
+            assertTrue(waiting.stockError().contains("EP-" + ep), waiting.stockError());
+
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
+            stock.down = true;
+            materials.syncReport(report.id());
+            assertEquals(1, stock.attempts.get(), "The pass stops at the first line the warehouse does not answer");
+
+            stock.down = false;
+            assertEquals(MaterialSyncStatus.SYNCED, materials.sync(report.id(), first.id()).stockStatus());
+            assertEquals(project, stock.outputs.getFirst().projectId());
+            stock.next = new StockRejectedException("Material retired", 422, "MAT-001", null);
+            assertEquals(MaterialSyncStatus.REJECTED, materials.sync(report.id(), second.id()).stockStatus());
+            stock.next = new StockUnavailableException("mto-stock is unavailable");
+            assertEquals(MaterialSyncStatus.FAILED, materials.sync(report.id(), third.id()).stockStatus());
+
+            actAsSupervisor();
+            reports.reject(report.id(), "Falta el avance");
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            materials.delete(report.id(), second.id());
+            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), third.id()), "It may have left: only its key says");
+            assertThrows(ReportRuleException.class, () -> reports.delete(report.id()));
+            assertEquals(2, reports.findById(report.id()).materials().size());
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /** Un borrador con material que aun no se pidio se borra entero, con sus lineas. */
+    @Test
+    void aDraftWithMaterialNotYetAskedForIsDeletedWithItsLines() {
+        stock.reset(false);
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null));
+        materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+
+        reports.delete(report.id());
+
+        assertThrows(NotFoundException.class, () -> reports.findById(report.id()));
+        assertTrue(materials.findByReport(report.id()).isEmpty());
+    }
+
+    /** Con el almacen apagado en el despliegue la linea se apunta sin su copia y se queda pendiente, tambien tras enviar. */
+    @Test
+    void withTheWarehouseOffTheMaterialStaysPending() {
+        stock.reset(false);
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE);
+        DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Lluvia"));
+        MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+        assertNull(line.materialCode());
+
+        reports.submit(report.id());
+        materials.syncReport(report.id());
+
+        assertEquals(MaterialSyncStatus.PENDING, materials.sync(report.id(), line.id()).stockStatus());
+        assertTrue(stock.outputs.isEmpty());
+    }
+
+    private UUID constructionTeam(long executionPackageId) {
+        return constructionTeam(executionPackageId, "equipo.jefe");
+    }
+
+    private UUID constructionTeam(long executionPackageId, String leaderUsername) {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> values;
+        try {
+            values = new HashMap<>(teamExample("updated").values());
+        } catch (IOException unreadable) {
+            throw new IllegalStateException(unreadable);
+        }
+        values.put("discipline", "CONSTRUCTION");
+        values.put("code", "CT-" + id.toString().substring(0, 8));
+        values.put("executionPackageIds", List.of(executionPackageId));
+        // Cada equipo, con su propia gente: los ids del ejemplo se repetirian entre equipos.
+        Map<String, Object> leader = new HashMap<>((Map<String, Object>) values.get("leader"));
+        leader.put("personId", UUID.randomUUID().toString());
+        leader.put("username", leaderUsername);
+        values.put("leader", leader);
+        List<Map<String, Object>> members = new ArrayList<>();
+        for (Object member : (List<?>) values.get("members")) {
+            Map<String, Object> copy = new HashMap<>((Map<String, Object>) member);
+            copy.put("personId", UUID.randomUUID().toString());
+            copy.put("username", null);
+            members.add(copy);
+        }
+        values.put("members", members);
+        values.put("supervisor", null);
+        values.put("chiefSupervisor", null);
+        handle(RESOURCES, new IncomingEvent("team", id.toString(), "created", values), null);
+        return id;
+    }
+
+    /** Perfiles con cimentacion en una via de un paquete, en orden; devuelve sus ids de elemento. */
+    private List<UUID> profilesWithFoundation(long track, long executionPackageId, int count) {
+        List<UUID> ids = new ArrayList<>();
+        for (int index = 1; index <= count; index++) {
+            long source = randomId();
+            handle(CONFIGURATION, profile(source, "P-" + index, track, executionPackageId, String.valueOf(index * 50), index,
+                    Map.of("foundation", Map.of("id", 1, "code", "M1"))), null);
+            ids.add(element(WorkElementType.PROFILE, source).getId());
+        }
+        return ids;
+    }
+
+    private List<ProgressEntryResponse> add(UUID report, String activityCode, UUID elementId) {
+        return reports.addEntries(report, new ProgressEntriesRequest(activityCode, List.of(elementId), null, null, null));
+    }
+
+    private static ActivityProgressResponse activity(ProgressSummaryResponse summary, String code) {
+        return summary.activities().stream().filter(activity -> activity.activityCode().equals(code)).findFirst().orElseThrow();
+    }
+
+    private TrackProgressResponse.Cell cell(long track, UUID elementId, String activityCode) {
+        return progress.track(track).elements().stream().filter(element -> element.id().equals(elementId)).findFirst().orElseThrow()
+                .cells().get(activityCode);
+    }
+
+    private List<DomainEvent> eventsOf(UUID reportId) {
+        return List.copyOf(events.published).stream().filter(event -> event.entityId().equals(reportId.toString())).toList();
+    }
+
+    private List<DomainEvent> milestonesOf(long executionPackageId) {
+        return List.copyOf(events.published).stream()
+                .filter(event -> event.entityName().equals("milestone") && Long.valueOf(executionPackageId).equals(event.values().get("executionPackageId")))
+                .toList();
+    }
+
+    private static void actAs(String username, String... roles) {
+        Jwt jwt = Jwt.withTokenValue("token").header("alg", "none").subject(UUID.randomUUID().toString())
+                .claim("preferred_username", username).build();
+        List<SimpleGrantedAuthority> authorities = java.util.Arrays.stream(roles).map(role -> new SimpleGrantedAuthority("ROLE_" + role)).toList();
+        SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt, authorities, username));
+    }
+
+    private static void actAsSupervisor() {
+        actAs("produccion.responsable", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_SUPERVISE);
+    }
+
+    /** Lanza las dos tareas a la vez, cada una en su hilo, y devuelve lo que fallo. */
+    private static List<Throwable> runAtOnce(Runnable first, Runnable second) throws Exception {
+        List<Throwable> failures = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch start = new CountDownLatch(1);
+        List<Thread> threads = new ArrayList<>();
+        for (Runnable task : List.of(first, second)) {
+            threads.add(Thread.ofPlatform().start(() -> {
+                try {
+                    start.await();
+                    task.run();
+                } catch (Throwable failure) {
+                    failures.add(failure);
+                }
+            }));
+        }
+        start.countDown();
+        for (Thread thread : threads) {
+            thread.join(30_000);
+        }
+        return failures;
+    }
+
+    /** Un id que no choca con los de otros casos ni con los de otra ejecucion sobre la misma base. */
+    private static long randomId() {
+        return ThreadLocalRandom.current().nextLong(1_000_000_000L, Long.MAX_VALUE / 4);
+    }
+
+    /**
+     * El almacen simulado: apagado salvo que un caso lo encienda, apunta las salidas que se le piden y falla como
+     * se le diga la proxima vez.
+     */
+    static final class FakeStockClient implements StockClient {
+        record Output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
+                      String idempotencyKey) {
+        }
+
+        final List<Output> outputs = Collections.synchronizedList(new ArrayList<>());
+        final Map<String, UUID> projects = new java.util.concurrent.ConcurrentHashMap<>();
+        volatile boolean enabled;
+        volatile RuntimeException next;
+        /** Caido del todo: cada salida falla, y se cuentan las que se intentan. */
+        volatile boolean down;
+        final java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
+
+        void reset(boolean on) {
+            enabled = on;
+            next = null;
+            down = false;
+            attempts.set(0);
+            outputs.clear();
+            projects.clear();
+        }
+
+        @Override
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        @Override
+        public Optional<StockMaterial> findMaterialById(UUID materialId) {
+            return Optional.of(new StockMaterial(materialId, "HA-25", "Hormigon HA-25", "m3", true));
+        }
+
+        @Override
+        public Optional<UUID> findProjectIdByCode(String code) {
+            return Optional.ofNullable(projects.get(code));
+        }
+
+        @Override
+        public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
+                           String idempotencyKey) {
+            attempts.incrementAndGet();
+            if (down) {
+                throw new StockUnavailableException("mto-stock is unavailable");
+            }
+            RuntimeException failure = next;
+            if (failure != null) {
+                next = null;
+                throw failure;
+            }
+            outputs.add(new Output(materialId, warehouseId, projectId, quantity, externalReference, notes, idempotencyKey));
+        }
+    }
+
+    /** El publicador que apunta en vez de escribir en el outbox. */
+    static final class RecordingEventPublisher implements DomainEventPublisher {
+        final List<DomainEvent> published = Collections.synchronizedList(new ArrayList<>());
+
+        @Override
+        public void publish(DomainEvent event) {
+            published.add(event);
+        }
+
+        @Override
+        public void publish(UUID operationId, DomainEvent event) {
+            published.add(event);
+        }
+
+        @Override
+        public boolean isEnabled() {
+            return true;
+        }
+    }
+}

@@ -1,0 +1,141 @@
+{
+  "roles": {
+    "client": {
+      "mto-production-api": [
+        {
+          "name": "production-read",
+          "description": "Consulta del avance de la obra, los partes diarios, los cantones, el catalogo de actividades y los objetivos"
+        },
+        {
+          "name": "production-write",
+          "description": "Alta y modificacion de los partes diarios y de sus lineas (avance, personas, material), y enviarlos"
+        },
+        {
+          "name": "production-supervise",
+          "description": "Aprobar y rechazar partes, y mantener los cantones, el catalogo de actividades y los objetivos. Siempre junto con production-write"
+        },
+        {
+          "name": "production-delete",
+          "description": "Borrar un parte en borrador, una linea de un parte o un canton (DELETE)"
+        },
+        {
+          "name": "ops-metrics",
+          "description": "Lectura de los endpoints de Actuator de mto-production"
+        },
+        {
+          "name": "ops-write",
+          "description": "Operaciones de Actuator de mto-production que modifican estado (outbox)"
+        }
+      ]
+    },
+    "realm": [
+      {
+        "name": "mto-production-viewer",
+        "description": "Consulta del avance de la obra y de los partes diarios. Lee tambien la infraestructura a la que se refieren (EP, vias, estaciones)",
+        "composite": true,
+        "composites": {
+          "client": {
+            "mto-production-api": [
+              "production-read"
+            ],
+            "mto-configuration-api": [
+              "config-read"
+            ],
+            "mto-notification-api": [
+              "notification-inbox"
+            ]
+          }
+        }
+      },
+      {
+        "name": "mto-production-foreman",
+        "description": "Encargado: escribe y envia los partes diarios de sus equipos. Lee la infraestructura, los equipos y el almacen del que sale el material",
+        "composite": true,
+        "composites": {
+          "client": {
+            "mto-production-api": [
+              "production-read",
+              "production-write"
+            ],
+            "mto-configuration-api": [
+              "config-read"
+            ],
+            "mto-resources-api": [
+              "resources-read"
+            ],
+            "mto-stock-api": [
+              "stock-read"
+            ],
+            "mto-notification-api": [
+              "notification-inbox"
+            ]
+          }
+        }
+      },
+      {
+        "name": "mto-production-manager",
+        "description": "Jefe de produccion: lo del encargado y, ademas, aprobar y rechazar partes, mantener cantones, actividades y objetivos, y borrar",
+        "composite": true,
+        "composites": {
+          "client": {
+            "mto-production-api": [
+              "production-read",
+              "production-write",
+              "production-supervise",
+              "production-delete"
+            ],
+            "mto-configuration-api": [
+              "config-read"
+            ],
+            "mto-resources-api": [
+              "resources-read"
+            ],
+            "mto-stock-api": [
+              "stock-read"
+            ],
+            "mto-notification-api": [
+              "notification-inbox",
+              "notification-activity-read"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "mto-production-api",
+      "name": "API de control de produccion MTO",
+      "description": "Resource server. No inicia ningun flujo: existe para declarar los permisos como roles de cliente y para ser la audiencia de los tokens. Las llamadas de mto-production salen con su propia cuenta de servicio, mto-production-svc.",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false
+    },
+    {
+      "clientId": "mto-production-svc",
+      "name": "Cuenta de servicio de mto-production",
+      "description": "Cuenta de servicio (client_credentials) con la que mto-production registra en mto-stock la salida del material gastado en un parte. Sus roles stock-read y stock-write los concede apply-partials.sh.",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocolMappers": [
+        {
+          "name": "audiencia-mto-stock-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mto-stock-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ]
+}

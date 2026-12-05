@@ -1,0 +1,144 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Proyecto
+
+`mto-production`: control de producción de la obra de catenaria del dominio `MTO`. Una API
+**Spring Boot 4.1 / Java 25** en la que los equipos de construcción registran cada día lo que han hecho (el
+parte diario) y que da el avance por actividad, vía y paquete de ejecución (EP) frente a lo previsto.
+`README.md` es la referencia operativa; `docs/` va numerado y en orden de lectura
+(`05-development-roadmap.md` dice qué fase está hecha); `keycloak/README.md`, el lado del realm.
+
+⚠️ `mto-configuration`, `mto-resources`, `mto-stock`, `mto-notification`, `mto-gateway`, `mto-frontend` y
+`mto-backoffice` son **repos hermanos independientes**. **Qué hay que construir** es de `mto-configuration`
+y **quién construye**, de `mto-resources`: llegan por evento y aquí solo se guarda una foto. Nada de ellos
+se remodela aquí, y este servicio nunca escribe en ellos.
+
+⚠️ La infraestructura local (PostgreSQL, RabbitMQ, Keycloak, el colector de trazas) la levanta
+`mto-platform`. `compose.yaml` aquí trae **solo la aplicación**.
+
+Documentación en castellano, código en inglés, comentarios en castellano, commits en castellano.
+
+## Comandos
+
+```bash
+./mvnw compile
+./mvnw test                                   # Docker para Testcontainers, o TEST_DATABASE_* hacia un PostgreSQL
+./mvnw test -Dtest=MessagingLayerTest
+./mvnw spring-boot:run                        # perfil dev: puerto 8091, Swagger abierto
+```
+
+Entorno local: `cd ../mto-platform && docker compose --profile all up -d && ./keycloak/apply-partials.sh`.
+Perfiles `dev` (por defecto), `test`, `prod`. Puerto **8091** (`dev`); el contenedor escucha en 8080.
+Detrás del gateway el prefijo es `/api/production`. Hilos virtuales activos
+(`SPRING_THREADS_VIRTUAL_ENABLED`); los `@Scheduled` corren en un pool de 4 (`SchedulingConfiguration`),
+con hilos virtuales o sin ellos, porque el planificador de Boot corre todos los `fixedDelay` en un solo
+hilo; `outbox-dispatch` sigue siendo un hilo. Flyway al arrancar, Hibernate `ddl-auto: validate`: todo
+cambio de esquema es una migración nueva, y una que cambia una tabla auditada cambia su gemela `_aud`.
+
+## Arquitectura
+
+Tres capas bajo `com.alejandro.mtoproduction`, el mismo reparto que `mto-resources`:
+
+- `domain/model` — reglas sin framework; devuelven el motivo en vez de lanzar.
+- `application` — `dto` (un paquete por recurso), `service` + `service/impl` (impls package-private),
+  `mapper` (MapStruct, entidad → respuesta), `exception`.
+- `infrastructure` — `persistence` (entidades, repositorios, Envers), `web` (controladores, merge-patch,
+  el manejador de errores; `ProductionApiPaths`, las rutas en un solo sitio), `messaging/rabbitmq`
+  (`MasterDataEventConsumer`, `ResourcesEventConsumer`), `messaging/outbox` (copia del de
+  `mto-configuration`, la misma que llevan los hermanos), `stock` (`RestClientStockClient`, una copia
+  reducida del de `mto-maintenance`, sin circuito).
+- `configuration` — seguridad, `rabbitmq`, `messaging` (firma), `outbox`, `inbox`, `scheduling`, `stock`
+  (`StockProperties`, `app.stock.*`, y el cliente con la cuenta de servicio `mto-production-svc`), auditoría
+  JPA, OpenAPI, `Clock`.
+
+Las piezas comunes están copiadas de `mto-resources` con sus tests (`docs/01-architecture.md` dice cuáles):
+un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las operaciones de fondo.
+
+### Reglas que no se rompen
+
+- **`mto-configuration` manda en qué existe; `mto-production`, en qué está hecho.** Lo que hay que
+  construir (`work_element`) es una foto que solo escriben los manejadores de datos maestros, con SQL
+  nativo y la marca de `sequenceNumber` dentro del `WHERE`; nunca leer y luego escribir, nunca por la API.
+  Un `DELETED` desactiva; lo ya registrado sobre el elemento no se borra.
+- **La clave de un elemento es `(type, source_entity_id)`**, no el id solo: en `mto-configuration` el id se
+  repite entre perfil, ménsula, seccionador y aislador.
+- **Las ménsulas se siguen por su propio evento**: una ménsula cambiada no vuelve a publicar su perfil. El
+  evento del perfil da de alta las que lista, que es lo que trae el republicado.
+- **Solo los equipos `CONSTRUCTION`** de `mto-resources` se guardan; los de mantenimiento se ignoran, y uno
+  que deja de ser de construcción se desactiva. Sus personas van en `jsonb` y `usernames` es de lo que sale
+  el ámbito.
+- **El paquete de una vía lo dicen sus perfiles** (la vista `track_execution_package`): un cantón, un
+  seccionador y un aislador no lo traen. El perfil lo propaga a los seccionadores y aisladores de su vía.
+- **A qué perfiles aplica una actividad se decide en dos sitios que dicen lo mismo**: `WorkElement.admits`
+  (al registrar) y `APPLIES` de `ProgressQueryRepository` (al contar). `WITH_ANCHORAGE` es «con macizo de
+  anclaje» (`anchorageFoundation`), no cualquier anclaje; `WITH_TENSIONING`, «donde se ancla la catenaria», lo
+  dicen los códigos de anclaje (`WireRunPlanner.isCatenaryTermination` y su expresión regular en SQL). Una
+  aplicabilidad nueva va a los dos, y a `docs/02-domain-model.md`.
+- **La propuesta de cantones sigue el diseño del OCS** (`WireRunPlanner`): delimitan un cantón los anclajes de
+  sustentador e hilo de contacto, dos consecutivos se solapan (los anclajes van de dos en dos, a menos de
+  300 m) y ninguno pasa de 1.400 m (se propone con su `warning`). Es una propuesta: nunca guarda nada.
+- **El `code`, el `scope` y la `applicability` de una actividad no cambian nunca** (`updatable = false`): lo
+  ya registrado se mide con ellos. Por la API solo cambian su nombre, su orden, su peso y si está activa.
+- **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
+- **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
+  (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
+  por equipo, fecha y turno.
+- **Toda escritura sobre un parte empieza por su fila bloqueada** (`DailyReportRepository.findByIdForUpdate`),
+  y dentro del ámbito de quien escribe (`ProductionScope`, 403 `SCP-403`). Solo un borrador se edita; tocar
+  sus personas o sus líneas sube su versión.
+- **Lo que cuenta en el avance es lo de un parte enviado o aprobado.** Un borrador ocupa (el elemento ya
+  no se puede registrar en otro parte) pero no cuenta; rechazar un parte lo devuelve a borrador.
+- **El orden de las actividades avisa, no bloquea**: la línea se guarda y su respuesta trae `warning`.
+- **Un hito se publica una vez, y no se pierde**: quien envía un parte toma primero el turno de su paquete
+  (`ProgressQueryRepository.lockMilestones`, un bloqueo consultivo de transacción), para que dos envíos a la vez
+  se vean; después lo decide la fila de `progress_milestone` (`on conflict do nothing`), y no
+  se retira.
+- **`StockClient` es la única puerta a `mto-stock`, y nunca se llama con una transacción abierta.** El
+  material de un parte sale del almacén al enviarlo, después de confirmar el envío (`DailyReportController`
+  → `MaterialUsageService.syncReport`): cada paso es su transacción corta y entre ellas va la llamada. La
+  salida es idempotente por su línea (`mto-production:material-usage:<id>`) y su cuerpo no cambia entre
+  intentos (sin hora; el proyecto, guardado en la línea, y sin él no se pide: la línea espera `FAILED`). Un
+  almacén que no contesta (`FAILED`) o dice que no (`REJECTED`) nunca falla el parte, y la pasada del envío para
+  en la primera línea sin respuesta; lo que ya salió (`SYNCED`) no se vuelve a pedir, y ni eso ni lo que se
+  quedó sin respuesta se quita (`MaterialUsageServiceImpl.requireRemovable`, que también guarda el borrado del
+  parte). Con
+  `app.stock.enabled=false` (los tests) el cliente es el `NoOpStockClient`.
+- **Quitar una línea de un parte es `production-write`**, no `production-delete`: su regla va antes que la
+  del `DELETE` en la cadena.
+- **Los nombres y los `values` de cada evento viven en `ProductionEvents`** y en ningún otro sitio.
+- **Supervisar no sustituye a escribir**: lo que es de quien supervisa pide `production-supervise` **y**
+  `production-write` (`SUPERVISE_AND_WRITE` en `SecurityConfiguration`). Ningún permiso implica otro, y
+  cualquier escritura sin regla bajo la API se deniega.
+- **`DomainEventPublisher.publish` es la única puerta de los eventos propios, y se llama dentro de la
+  transacción de negocio**. Las claves de un evento solo se añaden; uno nuevo cambia su ejemplo en
+  `docs/messaging/examples/` en el mismo commit.
+- **Las colas de un servicio son de quien las consume**: aquí se declaran las dos propias y solo el
+  exchange `mto.production.exchange`.
+
+### Seguridad
+
+Resource server del realm `mto`, audiencia `mto-production-api`. Roles de cliente `production-read`,
+`production-write`, `production-supervise`, `production-delete`, `ops-metrics`, `ops-write`; los de realm,
+solo como `ROLE_REALM_*`. Un rol nuevo va a `SecurityRoles` **y** a
+`keycloak/mto-production-partial-import.json`.
+
+### Tests
+
+Una clase por capa; se añaden métodos, no clases: `MtoProductionApplicationTests` (el contexto entero con
+Tomcat contra un PostgreSQL real, los hilos virtuales y que un `@Scheduled` bloqueado no para a los demás),
+`ApiAuthorizationRulesTest` (controladores sonda en las rutas reales), `SecurityLayerTest`,
+`MessagingLayerTest` (los dos consumidores, la topología y los ejemplos de los productores copiados en
+`src/test/resources/contracts/`), `BusinessLayerTest` (los servicios y los manejadores **contra un
+PostgreSQL real** con el contexto entero y un `RecordingEventPublisher` `@Primary`, como en `mto-resources`:
+las reglas son de filas; cada caso crea lo suyo con ids aleatorios porque la base se comparte, y los
+ejemplos de los productores pasan por el manejador real hasta la fila; lo que solo decide la base se prueba
+con dos hilos a la vez, `runAtOnce`; quien escribe se fija con `actAs(usuario, roles)`),
+`MessagingContractExamplesTest` (un JSON por evento publicado), `DomainModelTest`,
+`JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`), `StockClientTest` (el contrato con
+`mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, un rechazo con su código y una caída; en
+`BusinessLayerTest` el almacén es un `FakeStockClient` `@Primary`, apagado salvo en sus casos) y los tests propios del outbox bajo
+`infrastructure/messaging/outbox`. `support/PostgreSQLTestContainer` levanta `postgres:17-alpine` o usa
+`TEST_DATABASE_URL`/`TEST_DATABASE_USERNAME`/`TEST_DATABASE_PASSWORD`; sin ninguna de las dos cosas el
+test se omite.

@@ -1,3 +1,258 @@
 spring:
   application:
     name: mto-production
+  profiles:
+    default: ${SPRING_PROFILES_DEFAULT:dev}
+  # Tomcat, @Scheduled (el relay del outbox, el latido de las operaciones de fondo; su pool, abajo) y los listeners de
+  # RabbitMQ en hilos virtuales: esperar a la base o al broker deja de costar un hilo del sistema. El
+  # limite de concurrencia pasa a ser el pool de Hikari, que por eso se fija abajo a la vista. Lo que
+  # corre en segundo plano usa su propio executor de hilos virtuales (AsyncConfiguration).
+  threads:
+    virtual:
+      enabled: ${SPRING_THREADS_VIRTUAL_ENABLED:true}
+  # Los @Scheduled no se esperan unos a otros: el relay del outbox habla con el broker, y si se quedaba
+  # esperandolo paraba el latido de las operaciones de fondo, que otra replica daba entonces por
+  # abandonadas. SchedulingConfiguration planifica en un pool de este tamano, de hilos virtuales con los
+  # hilos virtuales activos y de plataforma sin ellos. El planificador de Boot con hilos virtuales corre
+  # todas las tareas fixedDelay en un mismo hilo, y el de plataforma, sin este tamano, tiene uno solo.
+  task:
+    scheduling:
+      pool:
+        size: ${SPRING_TASK_SCHEDULING_POOL_SIZE:4}
+  # Con Tomcat en hilos virtuales, cada peticion que espera a la base retiene una conexion: el recurso
+  # escaso es este pool, no los hilos. El PostgreSQL de mto-platform es uno para todos los servicios
+  # (max_connections 100 por defecto), asi que la suma de los pools de todas las instancias tiene que
+  # quedar por debajo; la misma variable y el mismo valor que mto-maintenance y mto-stock.
+  # app.operations.max-active se elige con el a la vista.
+  datasource:
+    hikari:
+      maximum-pool-size: ${DATABASE_POOL_MAX_SIZE:10}
+  # La API es un resource server: no emite tokens ni guarda usuarios, solo valida los que emite
+  # Keycloak. El JWK Set se descarga de forma perezosa, con lo que un Keycloak que aun no responde
+  # no impide arrancar.
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER_URI:http://auth.mto.local:8082/realms/mto}
+      client:
+        provider:
+          keycloak:
+            # El endpoint de token y no issuer-uri, a proposito: el descubrimiento por issuer es una llamada
+            # HTTP al crear el bean, y con ella la aplicacion no arrancaria sin Keycloak.
+            token-uri: ${KEYCLOAK_TOKEN_URI:http://auth.mto.local:8082/realms/mto/protocol/openid-connect/token}
+        registration:
+          # La cuenta de servicio de esta aplicacion, con la que da salida en mto-stock al material de un
+          # parte. Con app.stock.enabled=false nadie pide un token y la aplicacion arranca sin secreto.
+          mto-services:
+            provider: keycloak
+            client-id: ${KEYCLOAK_SERVICE_CLIENT_ID:mto-production-svc}
+            client-secret: ${KEYCLOAK_SERVICE_CLIENT_SECRET:}
+            authorization-grant-type: client_credentials
+            client-authentication-method: client_secret_basic
+
+  # Historial de cambios (Hibernate Envers), como en mto-maintenance.
+  jpa:
+    properties:
+      # Las asociaciones perezosas se cargan por lotes: un parte pinta la actividad y el elemento de cada
+      # linea, y sin esto era una sentencia por linea.
+      hibernate.default_batch_fetch_size: 100
+      org.hibernate.envers:
+        audit_table_suffix: _aud
+        revision_field_name: rev
+        revision_type_field_name: revtype
+        store_data_at_delete: true
+
+  # Publica sus eventos desde el outbox y consume los turnos de mto-maintenance. Lo que hay debajo de
+  # listener.simple lo aplica Spring Boot a traves del SimpleRabbitListenerContainerFactoryConfigurer
+  # (ver RabbitMqConfiguration).
+  rabbitmq:
+    host: ${SPRING_RABBITMQ_HOST:localhost}
+    port: ${SPRING_RABBITMQ_PORT:5672}
+    username: ${SPRING_RABBITMQ_USERNAME:guest}
+    password: ${SPRING_RABBITMQ_PASSWORD:guest}
+    virtual-host: ${SPRING_RABBITMQ_VIRTUAL_HOST:/}
+    # Un mensaje solo pasa a PUBLISHED cuando el broker lo confirma, y uno que no encaja en ninguna
+    # cola vuelve al publicador en vez de perderse. Sin confirms el relay no arranca.
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+      observation-enabled: ${SPRING_RABBITMQ_TEMPLATE_OBSERVATION_ENABLED:true}
+    listener:
+      simple:
+        acknowledge-mode: auto
+        observation-enabled: ${SPRING_RABBITMQ_LISTENER_OBSERVATION_ENABLED:true}
+        concurrency: ${SPRING_RABBITMQ_LISTENER_CONCURRENCY:1}
+        max-concurrency: ${SPRING_RABBITMQ_LISTENER_MAX_CONCURRENCY:5}
+        prefetch: ${SPRING_RABBITMQ_LISTENER_PREFETCH:10}
+        retry:
+          enabled: true
+          max-retries: ${SPRING_RABBITMQ_LISTENER_MAX_RETRIES:3}
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 10s
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # outbox: el estado del outbox y su redrive. Restringido a ops-metrics y ops-write.
+        include: ${MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE:health,info,metrics,prometheus,outbox}
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: ${MANAGEMENT_ENDPOINT_HEALTH_SHOW_DETAILS:when_authorized}
+    info:
+      access: unrestricted
+    metrics:
+      access: unrestricted
+    prometheus:
+      access: unrestricted
+  health:
+    # Fuera del health: un broker caido retrasa los eventos, pero la API sigue sirviendo.
+    rabbit:
+      enabled: ${MANAGEMENT_HEALTH_RABBIT_ENABLED:false}
+  info:
+    env:
+      enabled: true
+  tracing:
+    enabled: ${MTO_TRACING_ENABLED:true}
+    sampling:
+      probability: ${MTO_TRACING_SAMPLING_PROBABILITY:0.1}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+    metrics:
+      export:
+        enabled: false
+
+info:
+  app:
+    name: ${spring.application.name}
+    description: Construction progress control API
+    version: ${APP_VERSION:0.0.1-SNAPSHOT}
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+    operations-sorter: method
+    tags-sorter: alpha
+    display-request-duration: true
+    doc-expansion: none
+    disable-swagger-default-url: true
+  show-actuator: ${SPRINGDOC_SHOW_ACTUATOR:false}
+
+app:
+  # mto-stock: al enviar un parte, cada linea de material es una salida del almacen contra el proyecto de
+  # su paquete (EP-<id>), idempotente por su linea. Con enabled=false el cliente es un NoOp y las lineas se
+  # quedan PENDING: es lo que usan los tests.
+  stock:
+    enabled: ${APP_STOCK_ENABLED:true}
+    base-url: ${MTO_STOCK_URL:http://localhost:8080}
+    client-registration-id: mto-services
+    connect-timeout: ${APP_STOCK_CONNECT_TIMEOUT:2s}
+    # Por debajo de los 15 s del gateway: enviar un parte espera a sus salidas.
+    read-timeout: ${APP_STOCK_READ_TIMEOUT:8s}
+  security:
+    client-id: ${KEYCLOAK_CLIENT_ID:mto-production-api}
+    principal-claim: preferred_username
+    audience-validation-enabled: ${KEYCLOAK_AUDIENCE_VALIDATION_ENABLED:true}
+    required-audience: ${KEYCLOAK_AUDIENCE:mto-production-api}
+    expose-api-docs: ${APP_SECURITY_EXPOSE_API_DOCS:false}
+
+  rabbitmq:
+    # Apaga la topologia, el consumidor y el outbox: la aplicacion arranca sin broker.
+    enabled: ${APP_RABBITMQ_ENABLED:true}
+    # Tipo de las dos colas que consume este servicio y de sus DLQ: classic, por defecto y en local, o
+    # quorum, replicada entre los nodos de un RabbitMQ en cluster, como en OpenShift. El tipo de una
+    # cola que ya existe no cambia: hay que borrarla antes. delivery-limit solo cuenta con quorum (ver
+    # ConsumerQueueProperties).
+    queues:
+      type: ${APP_RABBITMQ_QUEUES_TYPE:classic}
+      delivery-limit: ${APP_RABBITMQ_QUEUES_DELIVERY_LIMIT:5}
+    # Lo que se escucha de mto-configuration: los datos maestros, de los que sale QUE hay que construir
+    # (perfiles, mensulas, seccionadores, aisladores). La cola recibe todo (mto.master-data.#) y lo que no
+    # tiene manejador se ignora. El exchange y la clave son contrato del emisor; la cola y su DLQ son de aqui.
+    master-data:
+      exchange: ${APP_RABBITMQ_MASTER_DATA_EXCHANGE:mto.master-data.exchange}
+      queue: ${APP_RABBITMQ_MASTER_DATA_QUEUE:mto.production.master-data.queue}
+      routing-key: "${APP_RABBITMQ_MASTER_DATA_ROUTING_KEY:mto.master-data.#}"
+      dead-letter-exchange: ${APP_RABBITMQ_MASTER_DATA_DEAD_LETTER_EXCHANGE:mto.production.master-data.queue.dlx}
+      dead-letter-queue: ${APP_RABBITMQ_MASTER_DATA_DEAD_LETTER_QUEUE:mto.production.master-data.queue.dlq}
+      dead-letter-routing-key: ${APP_RABBITMQ_MASTER_DATA_DEAD_LETTER_ROUTING_KEY:mto.production.master-data.queue.dlq}
+      listener-enabled: ${APP_RABBITMQ_MASTER_DATA_LISTENER_ENABLED:true}
+    # Lo que se escucha de mto-resources: sus equipos, de los que sale QUIEN construye. Se guardan los de
+    # construccion; los de mantenimiento se ignoran en el manejador.
+    resources:
+      exchange: ${APP_RABBITMQ_RESOURCES_EXCHANGE:mto.resources.exchange}
+      queue: ${APP_RABBITMQ_RESOURCES_QUEUE:mto.production.resources.queue}
+      routing-key: "${APP_RABBITMQ_RESOURCES_ROUTING_KEY:mto.resources.team.*}"
+      dead-letter-exchange: ${APP_RABBITMQ_RESOURCES_DEAD_LETTER_EXCHANGE:mto.production.resources.queue.dlx}
+      dead-letter-queue: ${APP_RABBITMQ_RESOURCES_DEAD_LETTER_QUEUE:mto.production.resources.queue.dlq}
+      dead-letter-routing-key: ${APP_RABBITMQ_RESOURCES_DEAD_LETTER_ROUTING_KEY:mto.production.resources.queue.dlq}
+      listener-enabled: ${APP_RABBITMQ_RESOURCES_LISTENER_ENABLED:true}
+    # Exchange propio: partes diarios e hitos de avance, con la clave mto.production.<entidad>.<evento>.
+    # Solo se declara el exchange; las colas son de quien consume (mto-notification).
+    events:
+      exchange: ${APP_RABBITMQ_EVENTS_EXCHANGE:mto.production.exchange}
+
+  # Firma de los mensajes, con EL MISMO secreto que el resto de productores y consumidores.
+  messaging:
+    signature:
+      secret: ${MESSAGING_SIGNATURE_SECRET:}
+      mode: ${MESSAGING_SIGNATURE_MODE:OPTIONAL}
+
+  # Outbox de los eventos propios, el mismo de mto-maintenance (ver alli cada clave).
+  outbox:
+    enabled: ${APP_OUTBOX_ENABLED:true}
+    # El intento se cuenta al reclamar el mensaje: tambien lo gasta el que tumba al relay.
+    max-attempts: ${APP_OUTBOX_MAX_ATTEMPTS:20}
+    initial-retry-delay: ${APP_OUTBOX_INITIAL_RETRY_DELAY:5s}
+    max-retry-delay: ${APP_OUTBOX_MAX_RETRY_DELAY:5m}
+    retry-jitter: 0.2
+    publisher-fixed-delay: ${APP_OUTBOX_PUBLISHER_FIXED_DELAY:5s}
+    # Mensajes que reclama cada lote; una pasada reclama lotes mientras haya trabajo.
+    batch-size: 50
+    # Tiempo que un mensaje reclamado queda invisible para las demas replicas. El relay renueva el
+    # reclamo de cada mensaje antes de publicarlo, asi que no tiene que cubrir el lote entero, pero al
+    # arrancar se exige que sea al menos el doble de confirm-timeout y al menos pass-time-budget +
+    # confirm-timeout: unos plazos que se contradicen impiden arrancar.
+    claim-visibility-timeout: ${APP_OUTBOX_CLAIM_VISIBILITY_TIMEOUT:5m}
+    confirm-timeout: ${APP_OUTBOX_CONFIRM_TIMEOUT:10s}
+    # Tiempo que una pasada sigue reclamando lotes mientras haya trabajo. Con el orden por agregado un
+    # lote lleva un mensaje por agregado: sin vaciar, N eventos de un equipo salian uno cada
+    # publisher-fixed-delay. Cumplido el plazo, lo reclamado sin empezar se suelta.
+    pass-time-budget: ${APP_OUTBOX_PASS_TIME_BUDGET:30s}
+    metrics-refresh-delay: 30s
+    # Los eventos de un mismo equipo o vehiculo salen en el orden en que se generaron.
+    strict-ordering-per-aggregate: true
+    immediate-dispatch: ${APP_OUTBOX_IMMEDIATE_DISPATCH:true}
+    purge:
+      enabled: ${APP_OUTBOX_PURGE_ENABLED:true}
+      retention: ${APP_OUTBOX_PURGE_RETENTION:7d}
+      batch-size: 500
+      max-batches-per-run: 20
+      fixed-delay: 1h
+
+  # El inbox de lo que se consume (los turnos de mto-maintenance, las posiciones de mto-field y los puntos
+  # de acceso de mto-configuration). La fila de un mensaje aplicado solo hace falta mientras pueda volver
+  # a llegar con el mismo identificador: una reentrega del broker (segundos), un reintento del outbox del
+  # emisor (algo mas de una hora) o un mensaje que alguien reencola a mano, que es lo unico que tarda
+  # dias. Pasado el plazo, a un duplicado lo para lo que cada fuente lleva en su escritura: la marca de
+  # agua de la secuencia de un punto de acceso, y la ubicacion que no se repite (vehiculo, referencia y
+  # hora) ni mueve la posicion hacia atras de un turno o de una posicion de campo.
+  inbox:
+    retention: ${APP_INBOX_RETENTION:30d}
+    # Una fallida no protege de nada (se reclama otra vez al reencolarla): dice por que acabo en la DLQ.
+    failed-retention: ${APP_INBOX_FAILED_RETENTION:90d}
+    purge:
+      # Con esto en false inbox_message crece con cada evento consumido (una fila por posicion de campo).
+      enabled: ${APP_INBOX_PURGE_ENABLED:true}
+      # Una vez al dia, de madrugada, en la zona del servidor.
+      cron: "${APP_INBOX_PURGE_CRON:0 43 3 * * *}"
+      # Por lotes, cada uno en su transaccion.
+      batch-size: 500
