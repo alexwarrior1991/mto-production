@@ -80,9 +80,13 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **La propuesta de cantones sigue el diseño del OCS** (`WireRunPlanner`): delimitan un cantón los anclajes de
   sustentador e hilo de contacto, dos consecutivos se solapan (los anclajes van de dos en dos, a menos de
   300 m) y ninguno pasa de 1.400 m (se propone con su `warning`). Es una propuesta: nunca guarda nada.
-- **El `code`, el `scope` y la `applicability` de una actividad no cambian nunca** (`updatable = false`): lo
+- **El `code`, el `scope`, la `applicability` y la `stage` de una actividad no cambian nunca** (`updatable = false`): lo
   ya registrado se mide con ellos. Por la API solo cambian su nombre, su orden, su peso y si está activa.
 - **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
+- **El mapa de una vía llega dibujable** (`GET /tracks/{trackId}/map`, `TrackMapAssembler`): las posiciones sobre
+  el eje de los postes, los carriles de los cantones y el estado de cada parte se calculan aquí
+  (`TrackMapLayout`), para que las dos aplicaciones solo dibujen; con cuatro lecturas, nunca una por poste. La
+  fase de una actividad (`stage`, `V9`) es lo que pinta de un poste, y como su `scope`, no cambia nunca.
 - **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
   (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
   por equipo, fecha y turno.

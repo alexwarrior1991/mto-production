@@ -44,6 +44,11 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
     @Query("select element from WorkElement element where element.trackId = :trackId")
     List<WorkElement> findAllOfTrack(@Param("trackId") Long trackId);
 
+    /** Las vias que pasan por una estacion: las que tienen en ella algun perfil activo. */
+    @Query(value = "select distinct track_id from work_element where type = 'PROFILE' and enabled and station_id = :stationId "
+            + "and track_id is not null", nativeQuery = true)
+    List<Long> findTrackIdsOfStation(@Param("stationId") Long stationId);
+
     /** El paquete de una via, que dicen sus perfiles; vacio si aun no ha llegado ninguno. */
     @Query(value = "select execution_package_id from track_execution_package where track_id = :trackId", nativeQuery = true)
     Optional<Long> findExecutionPackageOfTrack(@Param("trackId") Long trackId);

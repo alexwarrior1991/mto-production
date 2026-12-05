@@ -3,6 +3,7 @@ package com.alejandro.mtoproduction.application.dto.activity;
 import com.alejandro.mtoproduction.application.dto.common.AuditMetadataResponse;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkApplicability;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkScope;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkStage;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
 
 import java.math.BigDecimal;
@@ -20,6 +21,8 @@ public record ActivityResponse(
         BigDecimal weight,
         Boolean active,
         Long version,
-        AuditMetadataResponse audit
+        AuditMetadataResponse audit,
+        /** La fase de la obra a la que pertenece: lo que pinta el mapa de produccion. */
+        WorkStage stage
 ) {
 }

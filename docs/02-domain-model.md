@@ -32,6 +32,12 @@ seccionador sin poste y un aislador solo saben su vía.
 El catálogo de `00-project-overview.md`. Cada una dice sobre qué se mide (`scope`), a qué elementos aplica
 (`applicability`), su orden y su peso en el avance total. Su `code` no cambia nunca.
 
+Cada una es además de una **fase** (`stage`, `V9`), que es lo que el mapa de producción pinta con ella y que
+tampoco cambia: `FOUNDATION` (el replanteo y los macizos), `POLE` (izado, pórtico, vestido, equipos de
+compensación, puesta a tierra), `CANTILEVER`, `WIRING` (lo que se mide sobre un cantón) y `EQUIPMENT`
+(seccionadores y aisladores). Va ligada a sobre qué se mide (un `CHECK`): una de perfil es de cimentación o de
+poste; las demás, de la fase de su `scope`.
+
 Está contrastado con las instrucciones de ejecución del montaje (`PAC/IE/001` a `037`, en el repositorio
 `mto-ocs-documentation`): replanteo (001), excavación (002), hormigonado (003), postes (004), feeder y retorno
 (005), equipos de compensación (006), ménsulas en taller (007 y 008), ménsulas en el poste (009), tendido de

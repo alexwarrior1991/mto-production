@@ -42,6 +42,10 @@
   Playwright (`mto-frontend/e2e/production.spec.js`): una vía con sus perfiles y un equipo de construcción que
   llegan por evento, el cantón propuesto y dado de alta, un parte con avance y material enviado y aprobado, la
   salida en `mto-stock`, y el avance en el panel y en la tira de las dos aplicaciones.
+- **El mapa de producción.** `GET /tracks/{trackId}/map` da una vía ya dibujable: sus postes por fases
+  (cimentación, poste, ménsulas), sus vanos con el tendido del cantón que los cubre, sus seccionadores y
+  aisladores y sus cantones con su carril. Cada actividad es de una fase (`stage`, `V9`). Las dos aplicaciones lo
+  pintan en `produccion/mapa`.
 
 ## Siguiente
 

@@ -95,6 +95,11 @@ import java.util.Optional;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.function.Function;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkStage;
+import com.alejandro.mtoproduction.domain.model.TrackMapLayout;
+import com.alejandro.mtoproduction.application.dto.progress.TrackMapResponse;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -1179,6 +1184,157 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(2, reports.findById(report).entries().size(), "What was recorded is not deleted");
         assertFalse(reports.findById(report).entries().stream().filter(entry -> entry.element().code().equals("P-REMOVED")).findFirst()
                 .orElseThrow().element().enabled());
+    }
+
+    /**
+     * El mapa de una via llega dibujable: cada poste con como esta su cimentacion, el poste y sus mensulas, cada
+     * vano con el tendido del canton que lo cubre, cada equipo en su sitio y cada canton con su carril. Lo de un
+     * borrador se dice, pero no cuenta.
+     */
+    @Test
+    void theMapOfATrackSaysHowEachPartOfEachPoleEachSpanAndEachWireRunIs() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        long[] sources = {randomId(), randomId(), randomId(), randomId()};
+        List<UUID> poles = new ArrayList<>();
+        for (int index = 0; index < sources.length; index++) {
+            handle(CONFIGURATION, profile(sources[index], "P-" + (index + 1), track, ep, String.valueOf((index + 1) * 50), index + 1,
+                    Map.of("foundation", Map.of("id", 1, "code", "M1"))), null);
+            poles.add(element(WorkElementType.PROFILE, sources[index]).getId());
+        }
+        long cantilever = randomId();
+        long second = cantilever + 1;
+        long disconnector = randomId();
+        long insulator = randomId();
+        handle(CONFIGURATION, cantilever(cantilever, "C1", sources[1], track, "100", "updated"), null);
+        handle(CONFIGURATION, cantilever(second, "C2", sources[1], track, "100", "updated"), null);
+        handle(CONFIGURATION, event("disconnector", disconnector, "updated", Map.of("id", disconnector, "name", "S-1",
+                "profile", Map.of("id", sources[2]))), null);
+        handle(CONFIGURATION, event("section-insulator", insulator, "updated", Map.of("id", insulator, "name", "SI-1", "kp", 125,
+                "enabled", true, "track", Map.of("id", track))), null);
+        WireRunResponse first = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("50"), new BigDecimal("150"), null, null));
+        wireRuns.create(new WireRunRequest("C-02", track, new BigDecimal("140"), new BigDecimal("200"), null, null));
+
+        UUID submitted = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        for (String code : List.of("SETTING_OUT", "FOUNDATION_EXCAVATION", "FOUNDATION_CONCRETE")) {
+            add(submitted, code, poles.get(0));
+        }
+        add(submitted, "SETTING_OUT", poles.get(1));
+        add(submitted, "CANTILEVER_PREASSEMBLY", element(WorkElementType.CANTILEVER, second).getId());
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
+                .map(ActivityResponse::code).toList();
+        for (String code : wiring) {
+            reports.addEntries(submitted, new ProgressEntriesRequest(code, null, first.id(), new BigDecimal("100"), null));
+        }
+        reports.submit(submitted);
+        UUID draft = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null)).id();
+        add(draft, "POLE_ERECTION", poles.get(0));
+        add(draft, "DISCONNECTORS", element(WorkElementType.DISCONNECTOR, disconnector).getId());
+
+        TrackMapResponse map = progress.map(track);
+
+        assertEquals(ep, map.executionPackageId());
+        assertEquals(0, progress.track(track).ratio().compareTo(map.ratio()), "The same weighted total as the strip");
+        assertEquals(poles, map.poles().stream().map(TrackMapResponse.Pole::id).toList(), "In the physical order");
+
+        TrackMapResponse.Pole one = map.poles().get(0);
+        TrackMapResponse.Part foundation = one.parts().get(WorkStage.FOUNDATION);
+        assertEquals(TrackMapLayout.State.DONE, foundation.state());
+        assertEquals(3, foundation.total());
+        assertEquals(3, foundation.done());
+        assertTrue(foundation.pending().isEmpty());
+        TrackMapResponse.Part mast = one.parts().get(WorkStage.POLE);
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, mast.state(), "Its erection is in a draft: started, not counted");
+        assertEquals(0, mast.done());
+        assertEquals(1, mast.draft());
+        assertTrue(mast.pending().contains("Izado de poste"));
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, one.state());
+        assertFalse(one.parts().containsKey(WorkStage.CANTILEVER), "A pole without cantilevers has no such part");
+        assertEquals(0, one.cantilevers());
+
+        TrackMapResponse.Pole two = map.poles().get(1);
+        assertEquals(1, two.parts().get(WorkStage.FOUNDATION).done());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, two.parts().get(WorkStage.FOUNDATION).state());
+        // Un poste con doble mensula: la suma de las dos en su parte, y cada una con lo suyo, en su orden.
+        assertEquals(2, two.cantilevers());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, two.parts().get(WorkStage.CANTILEVER).state());
+        assertEquals(6, two.parts().get(WorkStage.CANTILEVER).total(), "Built in the workshop, mounted and adjusted, each of the two");
+        assertEquals(1, two.parts().get(WorkStage.CANTILEVER).done());
+        assertEquals(List.of("C1", "C2"), two.cantileverParts().stream().map(TrackMapResponse.Cantilever::code).toList());
+        assertEquals(TrackMapLayout.State.PENDING, two.cantileverParts().get(0).part().state());
+        assertEquals(3, two.cantileverParts().get(0).part().total());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, two.cantileverParts().get(1).part().state());
+        assertEquals(1, two.cantileverParts().get(1).part().done());
+        assertTrue(one.cantileverParts().isEmpty());
+        assertEquals(TrackMapLayout.State.PENDING, map.poles().get(2).state());
+        assertFalse(one.anchorage());
+
+        // Los vanos: 50 m cada uno; los dos primeros los cubre el canton tendido, el tercero el que no se ha empezado.
+        assertEquals(3, map.spans().size());
+        assertEquals(0, new BigDecimal("50").compareTo(map.spans().get(0).lengthM()));
+        assertEquals(TrackMapLayout.State.DONE, map.spans().get(0).state());
+        assertEquals(List.of("C-01"), map.spans().get(1).wireRuns());
+        assertEquals(TrackMapLayout.State.PENDING, map.spans().get(2).state());
+        assertEquals(List.of("C-02"), map.spans().get(2).wireRuns());
+
+        TrackMapResponse.WireRun strung = map.wireRuns().get(0);
+        assertEquals("C-01", strung.code());
+        assertEquals(TrackMapLayout.State.DONE, strung.state());
+        assertEquals(0, BigDecimal.ONE.compareTo(strung.ratio()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(strung.startPosition()));
+        assertEquals(0, new BigDecimal("2").compareTo(strung.endPosition()));
+        assertEquals(0, strung.lane());
+        assertEquals(wiring, strung.activities().stream().map(TrackMapResponse.WireActivity::code).toList());
+        TrackMapResponse.WireRun next = map.wireRuns().get(1);
+        assertEquals(TrackMapLayout.State.PENDING, next.state());
+        assertEquals(0, new BigDecimal("1.8").compareTo(next.startPosition()), "140 is four fifths of the way from 100 to 150");
+        assertEquals(1, next.lane(), "It overlaps the first one: another lane");
+
+        TrackMapResponse.Device onPole = map.devices().stream().filter(device -> device.type() == WorkElementType.DISCONNECTOR).findFirst().orElseThrow();
+        assertEquals(poles.get(2), onPole.poleId());
+        assertEquals(0, new BigDecimal("2").compareTo(onPole.position()));
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, onPole.part().state());
+        assertEquals(1, onPole.part().draft());
+        TrackMapResponse.Device between = map.devices().stream().filter(device -> device.type() == WorkElementType.SECTION_INSULATOR).findFirst().orElseThrow();
+        assertNull(between.poleId());
+        assertEquals(0, new BigDecimal("1.5").compareTo(between.position()), "Half way between the second and the third pole");
+        assertEquals(TrackMapLayout.State.PENDING, between.part().state());
+
+        // Replanteo (peso 1) en 2 de 4, excavacion (3) y hormigonado (4) en 1 de 4: (0,5 + 0,75 + 1) / 8.
+        Map<WorkStage, TrackMapResponse.Stage> stages = map.stages().stream()
+                .collect(Collectors.toMap(TrackMapResponse.Stage::stage, Function.identity()));
+        assertEquals(0, new BigDecimal("0.2813").compareTo(stages.get(WorkStage.FOUNDATION).ratio()));
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, stages.get(WorkStage.FOUNDATION).state());
+        assertEquals(0, new BigDecimal("0.625").compareTo(stages.get(WorkStage.WIRING).ratio()), "100 of the 160 m of its two wire runs");
+        assertEquals(TrackMapLayout.State.PENDING, stages.get(WorkStage.POLE).state(), "A draft does not count");
+        assertEquals(TrackMapLayout.State.PENDING, stages.get(WorkStage.EQUIPMENT).state());
+
+        // Lo retirado en el origen sin nada registrado deja de dibujarse, y con ello su vano.
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(sources[3]), "deleted",
+                profileValues(sources[3], "P-4", track, ep, "200", 4, Map.of())), null);
+        TrackMapResponse shorter = progress.map(track);
+        assertEquals(3, shorter.poles().size());
+        assertEquals(2, shorter.spans().size());
+
+        // Las vias de una estacion: las que tienen en ella algun perfil.
+        long station = randomId();
+        long other = randomId();
+        long inStation = randomId();
+        Map<String, Object> values = profileValues(inStation, "Q-1", other, ep, "10", 1, Map.of());
+        ((Map<String, Object>) values.get("track")).put("stationIds", List.of(station));
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(inStation), "updated", values), null);
+        assertEquals(List.of(other), progress.byTrack(ep, station).stream().map(TrackProgressSummaryResponse::trackId).toList());
+        assertTrue(progress.byTrack(ep, null).stream().map(TrackProgressSummaryResponse::trackId).toList().containsAll(List.of(track, other)));
+        assertTrue(progress.byTrack(ep, randomId()).isEmpty());
+
+        TrackMapResponse empty = progress.map(randomId());
+        assertNull(empty.ratio(), "Nothing to build");
+        assertTrue(empty.poles().isEmpty() && empty.spans().isEmpty() && empty.devices().isEmpty() && empty.wireRuns().isEmpty()
+                && empty.stages().isEmpty());
+        assertEquals(WorkStage.FOUNDATION, activities.findByCode("SETTING_OUT").stage());
+        assertEquals(WorkStage.POLE, activities.findByCode("TENSIONING_DEVICES").stage());
+        assertEquals(WorkStage.WIRING, activities.findByCode("FINAL_CHECK").stage());
     }
 
     @Test
