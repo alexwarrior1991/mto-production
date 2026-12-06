@@ -72,11 +72,21 @@ public record TrackMapResponse(
 
     /**
      * Un canton. {@code lane} es su carril: dos que se solapan van en carriles distintos. {@code ratio} pondera
-     * sus actividades por su peso.
+     * sus actividades por su peso, y {@code segments} dice por donde va lo tendido.
      */
     public record WireRun(UUID id, String code, BigDecimal startKp, BigDecimal endKp, BigDecimal lengthM, BigDecimal startPosition,
                           BigDecimal endPosition, int lane, boolean enabled, BigDecimal ratio, TrackMapLayout.State state,
-                          List<WireActivity> activities) {
+                          List<WireActivity> activities, List<Segment> segments) {
+    }
+
+    /**
+     * Un trozo de un canton con algo tendido, por donde va: {@code DONE} si todas las actividades de tendido lo
+     * tienen contado, {@code IN_PROGRESS} si solo algunas o si esta en un borrador. Lo que no tiene nada no sale.
+     * {@code assumed} dice que algo de lo suyo se registro sin decir entre que KP y se supone tendido desde el
+     * inicio del canton.
+     */
+    public record Segment(BigDecimal fromKp, BigDecimal toKp, BigDecimal startPosition, BigDecimal endPosition,
+                          TrackMapLayout.State state, boolean assumed) {
     }
 
     /** Una actividad de tendido sobre un canton: los metros que cuentan, los de un borrador y su fraccion. */

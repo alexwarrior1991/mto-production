@@ -15,7 +15,7 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=`, `GET /wire-runs/{id}/revisions` |
 
 | Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
-| Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks?executionPackageId=&stationId=` (con `stationId`, solo las vías de esa estación: la estación de un perfil es la primera de las de su vía), `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
+| Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks?executionPackageId=&stationId=` (con `stationId`, solo las vías que pasan por esa estación, sea la primera de la vía o no), `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
 
 Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
@@ -40,9 +40,15 @@ solo dibujen (`TrackMapResponse`):
 
 Una línea sobre un cantón puede decir **entre qué KP se tendió** (`fromKp`, `toKp`: los dos o ninguno, distintos y
 dentro del cantón; fuera es el 409 `PRG-001`). Con ellos y sin `quantity`, los metros son su distancia. El mapa
-sabe entonces qué vanos están tendidos: uno lo está si esos tramos lo cubren entero en todas las actividades de
-tendido, está empezado si alguno lo pisa (o si hay metros sin situar, de una línea que no dijo dónde), y pendiente
-si no. Un cantón entero hecho deja todos sus vanos hechos, diga o no dónde.
+sabe entonces qué vanos están tendidos: uno lo está si lo tendido lo cubre entero en todas las actividades de
+tendido, está empezado si algo lo pisa, y pendiente si no. **Lo que no dice dónde** (una línea de antes, o sin
+tramo) **se supone tendido desde el inicio del cantón**, llenando lo que los tramos dichos de esa actividad dejan
+libre: es lo único que se supone. Un cantón entero hecho deja todos sus vanos hechos, diga o no dónde.
+
+Cada cantón trae `segments`, por dónde va lo suyo (`{fromKp, toKp, startPosition, endPosition, state, assumed}`,
+en orden de kp): un trozo está `DONE` si todas las actividades de tendido lo tienen contado e `IN_PROGRESS` si
+solo algunas o si está en un borrador; lo que no tiene nada no sale, y `assumed` dice que algo de lo suyo se
+registró sin tramo. La banda del cantón se pinta con ellos, no rellenándola desde el inicio por su `ratio`.
 
 Cada poste trae además `cantileverParts`, sus ménsulas una a una (`{id, code, enabled, part}`): un poste de
 seccionamiento lleva dos y uno de aguja hasta tres, y cada una se dibuja con lo suyo.

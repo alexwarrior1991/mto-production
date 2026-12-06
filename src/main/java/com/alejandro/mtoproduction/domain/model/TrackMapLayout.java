@@ -161,6 +161,78 @@ public final class TrackMapLayout {
                 && stretch[0].max(stretch[1]).compareTo(low) > 0);
     }
 
+    /** Un tramo de kp ya ordenado ({@code low <= high}); {@code assumed}, si no lo dijo nadie y se supone. */
+    public record Stretch(BigDecimal low, BigDecimal high, boolean assumed) {
+    }
+
+    /**
+     * Lo que una actividad lleva tendido de un canton, por donde. Los tramos dichos van donde dicen, recortados al
+     * canton y fundidos. Los metros que nadie situo (una linea sin tramo) se suponen tendidos desde el inicio del
+     * canton hacia su final, llenando lo que los tramos dichos dejan libre: es como se tiende, y es lo unico que se
+     * supone ({@code assumed}).
+     *
+     * @param located   los tramos dichos, {@code [desde, hasta]} en cualquier sentido
+     * @param unlocated lo tendido sin situar, en unidades de kp
+     * @param start     el kp donde empieza el canton
+     * @param end       el kp donde acaba
+     * @return los tramos cubiertos, sin solaparse y ordenados por kp
+     */
+    public static List<Stretch> coverage(List<BigDecimal[]> located, BigDecimal unlocated, BigDecimal start, BigDecimal end) {
+        if (start == null || end == null) {
+            return List.of();
+        }
+        BigDecimal length = end.subtract(start).abs();
+        boolean forward = end.compareTo(start) >= 0;
+        // Todo se cuenta como distancia al inicio del canton, de 0 a su longitud, y al final se vuelve a kp.
+        List<BigDecimal[]> offsets = new ArrayList<>();
+        for (BigDecimal[] stretch : located) {
+            BigDecimal[] offset = {offsetOf(stretch[0], start, end, forward), offsetOf(stretch[1], start, end, forward)};
+            // Uno que cae entero fuera del canton se queda en un punto de su borde: no cubre nada.
+            if (offset[0].compareTo(offset[1]) != 0) {
+                offsets.add(offset);
+            }
+        }
+        offsets.replaceAll(offset -> new BigDecimal[]{offset[0].min(offset[1]), offset[0].max(offset[1])});
+        offsets.sort(Comparator.comparing((BigDecimal[] offset) -> offset[0]));
+        List<BigDecimal[]> merged = new ArrayList<>();
+        for (BigDecimal[] offset : offsets) {
+            if (!merged.isEmpty() && merged.getLast()[1].compareTo(offset[0]) >= 0) {
+                merged.getLast()[1] = merged.getLast()[1].max(offset[1]);
+            } else {
+                merged.add(offset);
+            }
+        }
+        List<Object[]> pieces = new ArrayList<>();
+        BigDecimal left = unlocated == null ? BigDecimal.ZERO : unlocated.max(BigDecimal.ZERO);
+        BigDecimal cursor = BigDecimal.ZERO;
+        for (int index = 0; index <= merged.size(); index++) {
+            BigDecimal gapEnd = index < merged.size() ? merged.get(index)[0] : length;
+            if (left.signum() > 0 && gapEnd.compareTo(cursor) > 0) {
+                BigDecimal filled = gapEnd.subtract(cursor).min(left);
+                pieces.add(new Object[]{cursor, cursor.add(filled), true});
+                left = left.subtract(filled);
+            }
+            if (index < merged.size()) {
+                pieces.add(new Object[]{merged.get(index)[0], merged.get(index)[1], false});
+                cursor = merged.get(index)[1];
+            }
+        }
+        List<Stretch> stretches = new ArrayList<>();
+        for (Object[] piece : pieces) {
+            BigDecimal one = forward ? start.add((BigDecimal) piece[0]) : start.subtract((BigDecimal) piece[0]);
+            BigDecimal other = forward ? start.add((BigDecimal) piece[1]) : start.subtract((BigDecimal) piece[1]);
+            stretches.add(new Stretch(one.min(other), one.max(other), (boolean) piece[2]));
+        }
+        stretches.sort(Comparator.comparing(Stretch::low));
+        return stretches;
+    }
+
+    /** La distancia de un kp al inicio del canton, recortada al canton: lo de antes es 0 y lo de despues, su longitud. */
+    private static BigDecimal offsetOf(BigDecimal kp, BigDecimal start, BigDecimal end, boolean forward) {
+        BigDecimal offset = forward ? kp.subtract(start) : start.subtract(kp);
+        return offset.max(BigDecimal.ZERO).min(end.subtract(start).abs());
+    }
+
     private static boolean between(BigDecimal one, BigDecimal other, BigDecimal value) {
         return value.compareTo(one.min(other)) > 0 && value.compareTo(one.max(other)) < 0;
     }

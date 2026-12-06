@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 import static com.alejandro.mtoproduction.application.service.impl.EventValues.bool;
@@ -87,7 +88,8 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
         }
 
         Long executionPackageId = id(track.get("executionPackageId")).orElse(null);
-        Long stationId = list(track.get("stationIds")).stream().map(EventValues::id).flatMap(Optional::stream).findFirst().orElse(null);
+        List<Long> stationIds = list(track.get("stationIds")).stream().map(EventValues::id).flatMap(Optional::stream).distinct().toList();
+        Long stationId = stationIds.isEmpty() ? null : stationIds.getFirst();
         BigDecimal kp = number(values.get("kp")).orElse(null);
         Integer orderInTrack = number(values.get("orderInTrack")).map(BigDecimal::intValue).orElse(null);
         // Lo que pide «Macizo de anclaje» es el macizo, no cualquier anclaje: un seccionamiento (IO) o un anclaje de
@@ -108,6 +110,13 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
             return;
         }
 
+        // Las estaciones de su via, todas: el mapa de una estacion ensena tambien la via que la tiene en segundo lugar.
+        // Un evento sin la clave no dice nada de ellas; uno con la lista vacia dice que la via no pasa por ninguna.
+        if (!deleted && track.containsKey("stationIds")) {
+            String literal = stationIds.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",", "{", "}"));
+            repository.removeOtherStationsOfTrack(trackId.get(), literal);
+            repository.addStationsOfTrack(trackId.get(), literal);
+        }
         repository.propagateProfileToCantilevers(id, trackId.get(), executionPackageId, stationId, kp, orderInTrack);
         repository.propagateProfileToDisconnectors(id, trackId.get(), kp, orderInTrack);
         if (executionPackageId != null) {
