@@ -89,7 +89,12 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   fase de una actividad (`stage`, `V9`) es lo que pinta de un poste, y como su `scope`, no cambia nunca.
 - **Una línea de un cantón puede decir entre qué KP se tendió** (`from_kp`, `to_kp`, `V10`: los dos o ninguno, dentro
   del cantón). Es opcional a propósito: lo de antes sigue valiendo por sus metros. El mapa pinta cada vano con lo
-  que esos tramos cubren (`TrackMapLayout.covers`); lo que no dice dónde deja sus vanos como empezados.
+  que esos tramos cubren (`TrackMapLayout.covers`); lo que no dice dónde se supone tendido desde el inicio del cantón,
+  llenando lo que los tramos dichos dejan libre (`TrackMapLayout.coverage`, `assumed`), y con lo mismo salen los
+  `segments` de cada cantón, que es con lo que se pinta su banda.
+- **Las estaciones de una vía son todas las de `track.stationIds`** (`track_station`, `V11`, que escribe el manejador
+  de perfiles con cada evento aplicado, por SQL nativo): el mapa de una estación enseña también la vía que la tiene
+  en segundo lugar. `work_element.station_id` sigue siendo la primera.
 - **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
   (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
   por equipo, fecha y turno.

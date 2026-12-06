@@ -44,10 +44,30 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
     @Query("select element from WorkElement element where element.trackId = :trackId")
     List<WorkElement> findAllOfTrack(@Param("trackId") Long trackId);
 
-    /** Las vias que pasan por una estacion: las que tienen en ella algun perfil activo. */
-    @Query(value = "select distinct track_id from work_element where type = 'PROFILE' and enabled and station_id = :stationId "
-            + "and track_id is not null", nativeQuery = true)
+    /** Las vias que pasan por una estacion (sea la primera de la via o no) y tienen algun perfil activo. */
+    @Query(value = """
+            select distinct station.track_id
+            from track_station station
+            where station.station_id = :stationId
+              and exists (select 1 from work_element element
+                          where element.type = 'PROFILE' and element.enabled and element.track_id = station.track_id)
+            """, nativeQuery = true)
     List<Long> findTrackIdsOfStation(@Param("stationId") Long stationId);
+
+    /** Apunta las estaciones de una via; las que ya estaban no cambian. {@code stationIds}, como literal de array. */
+    @Modifying
+    @Query(value = """
+            insert into track_station (track_id, station_id)
+            select :trackId, station_id from unnest(cast(:stationIds as bigint[])) as station_id
+            on conflict do nothing
+            """, nativeQuery = true)
+    int addStationsOfTrack(@Param("trackId") Long trackId, @Param("stationIds") String stationIds);
+
+    /** Quita de una via las estaciones por las que ya no pasa. */
+    @Modifying
+    @Query(value = "delete from track_station where track_id = :trackId and station_id <> all(cast(:stationIds as bigint[]))",
+            nativeQuery = true)
+    int removeOtherStationsOfTrack(@Param("trackId") Long trackId, @Param("stationIds") String stationIds);
 
     /** El paquete de una via, que dicen sus perfiles; vacio si aun no ha llegado ninguno. */
     @Query(value = "select execution_package_id from track_execution_package where track_id = :trackId", nativeQuery = true)

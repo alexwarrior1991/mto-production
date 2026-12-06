@@ -18,6 +18,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V8__align_activities_with_assembly_procedures` | Tres actividades (ménsulas en taller, equipos de compensación, repaso de ménsulas) y dos nombres, como las instrucciones de montaje |
 | `V9__add_stage_to_work_activity` | El tipo `work_stage` y la columna `stage` de `work_activity` (y de su gemela `_aud`), con el `CHECK` que la liga a su `scope` |
 | `V10__add_kp_range_to_progress_entry` | `from_kp` y `to_kp` de `progress_entry` (y de su gemela `_aud`): entre qué KP se tendió una línea de un cantón, los dos o ninguno |
+| `V11__create_track_station` | `track_station (track_id, station_id)`: todas las estaciones por las que pasa cada vía, que escribe el manejador de perfiles con `track.stationIds`; antes solo se guardaba la primera. Sin auditar ni entidad: SQL nativo |
 
 ## Tablas
 

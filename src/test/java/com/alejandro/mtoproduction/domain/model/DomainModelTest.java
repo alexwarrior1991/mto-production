@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -196,5 +197,38 @@ class DomainModelTest {
 
     private static AnchorPoint anchor(String code, String kp) {
         return new AnchorPoint(code, new BigDecimal(kp));
+    }
+
+    @Test
+    void whatIsStrungWithoutSayingWhereFillsTheWireRunFromItsStart() {
+        BigDecimal start = new BigDecimal("100");
+        BigDecimal end = new BigDecimal("400");
+        // Sin nada dicho: desde el inicio.
+        List<TrackMapLayout.Stretch> plain = TrackMapLayout.coverage(List.of(), new BigDecimal("120"), start, end);
+        assertEquals(1, plain.size());
+        assertEquals(0, new BigDecimal("100").compareTo(plain.getFirst().low()));
+        assertEquals(0, new BigDecimal("220").compareTo(plain.getFirst().high()));
+        assertTrue(plain.getFirst().assumed());
+
+        // Con un tramo dicho en medio: lo supuesto llena lo libre de antes y sigue detras de el.
+        List<TrackMapLayout.Stretch> mixed = TrackMapLayout.coverage(List.<BigDecimal[]>of(new BigDecimal[]{new BigDecimal("200"), new BigDecimal("150")},
+                new BigDecimal[]{new BigDecimal("190"), new BigDecimal("250")}), new BigDecimal("80"), start, end);
+        assertEquals(List.of("100-150:true", "150-250:false", "250-280:true"), mixed.stream()
+                .map(stretch -> stretch.low().toBigInteger() + "-" + stretch.high().toBigInteger() + ":" + stretch.assumed()).toList());
+
+        // Un canton kilometrado hacia atras empieza por su kp mas alto; lo que sobra no pasa de su final.
+        List<TrackMapLayout.Stretch> backwards = TrackMapLayout.coverage(List.of(), new BigDecimal("50"), end, start);
+        assertEquals(0, new BigDecimal("350").compareTo(backwards.getFirst().low()));
+        assertEquals(0, new BigDecimal("400").compareTo(backwards.getFirst().high()));
+        List<TrackMapLayout.Stretch> tooMuch = TrackMapLayout.coverage(List.of(), new BigDecimal("900"), start, end);
+        assertEquals(0, new BigDecimal("400").compareTo(tooMuch.getFirst().high()));
+
+        // Un tramo fuera del canton no cubre nada, y uno que sobresale se recorta.
+        assertTrue(TrackMapLayout.coverage(List.<BigDecimal[]>of(new BigDecimal[]{new BigDecimal("10"), new BigDecimal("90")}), BigDecimal.ZERO,
+                start, end).isEmpty());
+        List<TrackMapLayout.Stretch> clipped = TrackMapLayout.coverage(List.<BigDecimal[]>of(new BigDecimal[]{new BigDecimal("350"), new BigDecimal("500")}),
+                null, start, end);
+        assertEquals(0, new BigDecimal("400").compareTo(clipped.getFirst().high()));
+        assertFalse(clipped.getFirst().assumed());
     }
 }

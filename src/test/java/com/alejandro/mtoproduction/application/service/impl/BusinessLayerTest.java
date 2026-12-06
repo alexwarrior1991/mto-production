@@ -1286,6 +1286,9 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(0, new BigDecimal("2").compareTo(strung.endPosition()));
         assertEquals(0, strung.lane());
         assertEquals(wiring, strung.activities().stream().map(TrackMapResponse.WireActivity::code).toList());
+        assertEquals(1, strung.segments().size(), "Strung whole: one piece from end to end");
+        assertEquals(TrackMapLayout.State.DONE, strung.segments().getFirst().state());
+        assertEquals(0, new BigDecimal("2").compareTo(strung.segments().getFirst().endPosition()));
         TrackMapResponse.WireRun next = map.wireRuns().get(1);
         assertEquals(TrackMapLayout.State.PENDING, next.state());
         assertEquals(0, new BigDecimal("1.8").compareTo(next.startPosition()), "140 is four fifths of the way from 100 to 150");
@@ -1322,8 +1325,16 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         long other = randomId();
         long inStation = randomId();
         Map<String, Object> values = profileValues(inStation, "Q-1", other, ep, "10", 1, Map.of());
+        // Tambien la via que la tiene en segundo lugar: se guardan todas las de la via, no solo la primera.
+        long firstStation = randomId();
+        ((Map<String, Object>) values.get("track")).put("stationIds", List.of(firstStation, station));
+        handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(inStation), "updated", values), null);
+        assertEquals(List.of(other), progress.byTrack(ep, station).stream().map(TrackProgressSummaryResponse::trackId).toList());
+        assertEquals(List.of(other), progress.byTrack(ep, firstStation).stream().map(TrackProgressSummaryResponse::trackId).toList());
+        // Una via que deja de pasar por una estacion deja de salir en ella.
         ((Map<String, Object>) values.get("track")).put("stationIds", List.of(station));
         handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(inStation), "updated", values), null);
+        assertTrue(progress.byTrack(ep, firstStation).isEmpty());
         assertEquals(List.of(other), progress.byTrack(ep, station).stream().map(TrackProgressSummaryResponse::trackId).toList());
         assertTrue(progress.byTrack(ep, null).stream().map(TrackProgressSummaryResponse::trackId).toList().containsAll(List.of(track, other)));
         assertTrue(progress.byTrack(ep, randomId()).isEmpty());
@@ -1340,7 +1351,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     /**
      * Una linea sobre un canton puede decir entre que KP se tendio: sus metros son entonces esa distancia, y el mapa
      * sabe que vanos estan tendidos (los que esos tramos cubren enteros en todas las actividades), cuales empezados y
-     * cuales sin tocar. Lo que no dice donde deja sus vanos como empezados.
+     * cuales sin tocar, y por donde va lo tendido de cada canton.
      */
     @Test
     void aStretchBetweenTwoKpSaysWhichSpansOfTheWireRunAreStrung() {
@@ -1386,9 +1397,57 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
                 new BigDecimal("130")));
         assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.PENDING),
                 progress.map(track).spans().stream().map(TrackMapResponse.Span::state).toList());
+        List<TrackMapResponse.Segment> located = progress.map(track).wireRuns().getFirst().segments();
+        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.IN_PROGRESS), located.stream().map(TrackMapResponse.Segment::state).toList());
+        assertEquals(0, new BigDecimal("100").compareTo(located.get(0).toKp()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(located.get(0).startPosition()));
+        assertEquals(0, BigDecimal.ONE.compareTo(located.get(0).endPosition()));
+        assertEquals(0, new BigDecimal("1.6").compareTo(located.get(1).endPosition()), "130 is three fifths of the second span");
+        assertTrue(located.stream().noneMatch(TrackMapResponse.Segment::assumed), "Every line said where");
+
+        // Unos metros sin decir donde se suponen a continuacion de lo que esa actividad ya tiene: el tercer vano sigue sin tocar.
         reports.addEntries(night, new ProgressEntriesRequest(wiring.get(1), null, run.id(), BigDecimal.TEN, null));
-        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.IN_PROGRESS),
+        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.PENDING),
                 progress.map(track).spans().stream().map(TrackMapResponse.Span::state).toList());
+        List<TrackMapResponse.Segment> mixed = progress.map(track).wireRuns().getFirst().segments();
+        assertEquals(3, mixed.size());
+        assertEquals(0, new BigDecimal("110").compareTo(mixed.get(1).toKp()));
+        assertEquals(List.of(false, true, false), mixed.stream().map(TrackMapResponse.Segment::assumed).toList());
+    }
+
+    /**
+     * Lo que se registra sobre un canton sin decir entre que KP se supone tendido desde su inicio: el mapa pinta
+     * tendidos los vanos que esos metros alcanzan, y no todos «empezados» hasta que el canton acabe.
+     */
+    @Test
+    void metresWithoutAStretchAreTakenFromTheStartOfTheWireRun() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        profilesWithFoundation(track, ep, 4);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("50"), new BigDecimal("200"), null, null));
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
+                .map(ActivityResponse::code).toList();
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        for (String code : wiring) {
+            reports.addEntries(report, new ProgressEntriesRequest(code, null, run.id(), new BigDecimal("100"), null));
+        }
+
+        TrackMapResponse draft = progress.map(track);
+        assertEquals(List.of(TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.PENDING),
+                draft.spans().stream().map(TrackMapResponse.Span::state).toList(), "100 m from its start: the third span is not reached");
+        reports.submit(report);
+        TrackMapResponse map = progress.map(track);
+        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.DONE, TrackMapLayout.State.PENDING),
+                map.spans().stream().map(TrackMapResponse.Span::state).toList());
+        List<TrackMapResponse.Segment> segments = map.wireRuns().getFirst().segments();
+        assertEquals(1, segments.size());
+        assertEquals(TrackMapLayout.State.DONE, segments.getFirst().state());
+        assertTrue(segments.getFirst().assumed());
+        assertEquals(0, new BigDecimal("50").compareTo(segments.getFirst().fromKp()));
+        assertEquals(0, new BigDecimal("150").compareTo(segments.getFirst().toKp()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(segments.getFirst().startPosition()));
+        assertEquals(0, new BigDecimal("2").compareTo(segments.getFirst().endPosition()));
     }
 
     @Test
