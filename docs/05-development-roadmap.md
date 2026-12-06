@@ -46,6 +46,8 @@
   (cimentación, poste, ménsulas), sus vanos con el tendido del cantón que los cubre, sus seccionadores y
   aisladores y sus cantones con su carril. Cada actividad es de una fase (`stage`, `V9`). Las dos aplicaciones lo
   pintan en `produccion/mapa`.
+- **Entre qué KP se tendió.** Una línea de un cantón puede decir su tramo (`fromKp`, `toKp`, `V10`), y el mapa
+  pinta cada vano con lo que de verdad tiene tendido.
 
 ## Siguiente
 

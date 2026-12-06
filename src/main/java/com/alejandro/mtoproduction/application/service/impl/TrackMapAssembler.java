@@ -114,9 +114,12 @@ class TrackMapAssembler {
             poleIndex.put(shownPoles.get(index).getSourceEntityId(), index);
         }
 
-        List<TrackMapResponse.WireRun> wireRuns = wireRuns(trackId, catalogue, recorded, poleKps);
+        Map<String, Stretches> stretchesOf = new HashMap<>();
+        Map<UUID, WireRun> runsById = new HashMap<>();
+        List<WorkActivity> wiring = catalogue.stream().filter(activity -> activity.getScope().isWireRun()).toList();
+        List<TrackMapResponse.WireRun> wireRuns = wireRuns(trackId, catalogue, recorded, poleKps, stretchesOf, runsById);
         return new TrackMapResponse(trackId, elementRepository.findExecutionPackageOfTrack(trackId).orElse(null),
-                ratio(rows, catalogue, null), stages(rows, catalogue), poles, spans(shownPoles, wireRuns),
+                ratio(rows, catalogue, null), stages(rows, catalogue), poles, spans(shownPoles, wireRuns, wiring, stretchesOf, runsById),
                 devices(elements, catalogue, counted, shownPoles, poleIndex, poleKps), wireRuns);
     }
 
@@ -169,12 +172,14 @@ class TrackMapAssembler {
     }
 
     private List<TrackMapResponse.WireRun> wireRuns(Long trackId, List<WorkActivity> catalogue, List<RecordedRow> recorded,
-                                                    List<BigDecimal> poleKps) {
+                                                    List<BigDecimal> poleKps, Map<String, Stretches> stretchesOf,
+                                                    Map<UUID, WireRun> runsById) {
         List<WorkActivity> wiring = catalogue.stream().filter(activity -> activity.getScope().isWireRun()).toList();
         // Los metros de cada canton y actividad, de una pasada: los que cuentan y los de un borrador.
         Map<String, BigDecimal[]> metresOf = new HashMap<>();
         for (RecordedRow row : recorded) {
             if (row.wireRunId() != null) {
+                stretchesOf.computeIfAbsent(row.wireRunId() + ":" + row.activityId(), key -> new Stretches()).add(row);
                 BigDecimal[] metres = metresOf.computeIfAbsent(row.wireRunId() + ":" + row.activityId(),
                         key -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
                 int slot = ReportRules.DRAFT.equals(row.reportStatus()) ? 1 : 0;
@@ -204,6 +209,7 @@ class TrackMapAssembler {
                 continue;
             }
             shown.add(run);
+            runsById.put(run.getId(), run);
             extents.add(new BigDecimal[]{TrackMapLayout.position(poleKps, run.getStartKp()), TrackMapLayout.position(poleKps, run.getEndKp())});
             activitiesOfRun.add(activities);
             ratios.add(ratio);
@@ -221,8 +227,15 @@ class TrackMapAssembler {
         return runs;
     }
 
-    /** Un vano por cada par de postes seguidos, con el tendido de los cantones activos que cubren su mitad. */
-    private static List<TrackMapResponse.Span> spans(List<WorkElement> poles, List<TrackMapResponse.WireRun> wireRuns) {
+    /**
+     * Un vano por cada par de postes seguidos, con el tendido de los cantones activos que cubren su mitad. Si las
+     * lineas de un canton dicen entre que KP se tendio, el vano sabe lo suyo: tendido si esos tramos lo cubren
+     * entero, empezado si lo pisan, pendiente si no. Lo que no dice donde (una linea de antes, o sin tramo) no se
+     * puede situar: deja el vano como empezado hasta que el canton entero este hecho.
+     */
+    private static List<TrackMapResponse.Span> spans(List<WorkElement> poles, List<TrackMapResponse.WireRun> wireRuns,
+                                                     List<WorkActivity> wiring, Map<String, Stretches> stretchesOf,
+                                                     Map<UUID, WireRun> runsById) {
         List<TrackMapResponse.Span> spans = new ArrayList<>();
         for (int index = 0; index + 1 < poles.size(); index++) {
             BigDecimal middle = BigDecimal.valueOf(index).add(TrackMapLayout.OVERHANG);
@@ -233,11 +246,59 @@ class TrackMapAssembler {
                     .toList();
             BigDecimal from = poles.get(index).getKp();
             BigDecimal to = poles.get(index + 1).getKp();
+            List<State> states = new ArrayList<>();
+            for (TrackMapResponse.WireRun run : covering) {
+                states.add(stateOnSpan(run, runsById.get(run.id()), wiring, stretchesOf, from, to));
+            }
             spans.add(new TrackMapResponse.Span(index, from == null || to == null ? null : to.subtract(from).abs(),
-                    TrackMapLayout.worst(covering.stream().map(TrackMapResponse.WireRun::state).toList()),
-                    covering.stream().map(TrackMapResponse.WireRun::code).toList()));
+                    TrackMapLayout.worst(states), covering.stream().map(TrackMapResponse.WireRun::code).toList()));
         }
         return spans;
+    }
+
+    /** Como esta el tendido de un canton en un vano: el peor de sus actividades, cada una con lo que se sabe de ese vano. */
+    private static State stateOnSpan(TrackMapResponse.WireRun run, WireRun entity, List<WorkActivity> wiring,
+                                     Map<String, Stretches> stretchesOf, BigDecimal from, BigDecimal to) {
+        if (from == null || to == null || from.compareTo(to) == 0 || entity == null) {
+            return run.state();
+        }
+        // La parte del vano que es de este canton: uno que acaba a medio vano solo responde de su trozo.
+        BigDecimal low = from.min(to).max(entity.getStartKp().min(entity.getEndKp()));
+        BigDecimal high = from.max(to).min(entity.getStartKp().max(entity.getEndKp()));
+        if (low.compareTo(high) >= 0) {
+            return run.state();
+        }
+        List<State> states = new ArrayList<>();
+        for (int index = 0; index < wiring.size(); index++) {
+            TrackMapResponse.WireActivity activity = run.activities().get(index);
+            if (activity.state() == State.DONE) {
+                states.add(State.DONE);
+                continue;
+            }
+            Stretches stretches = stretchesOf.getOrDefault(run.id() + ":" + wiring.get(index).getId(), Stretches.NONE);
+            boolean complete = TrackMapLayout.covers(stretches.counted, low, high);
+            boolean started = stretches.unlocated || TrackMapLayout.overlaps(stretches.counted, low, high)
+                    || TrackMapLayout.overlaps(stretches.draft, low, high);
+            states.add(TrackMapLayout.state(complete, started));
+        }
+        return states.isEmpty() ? run.state() : TrackMapLayout.worst(states);
+    }
+
+    /** Lo registrado de una actividad sobre un canton, por donde: los tramos que cuentan, los de un borrador, y si hay algo sin situar. */
+    private static final class Stretches {
+        static final Stretches NONE = new Stretches();
+
+        final List<BigDecimal[]> counted = new ArrayList<>();
+        final List<BigDecimal[]> draft = new ArrayList<>();
+        boolean unlocated;
+
+        void add(RecordedRow row) {
+            if (row.fromKp() == null || row.toKp() == null) {
+                unlocated = true;
+                return;
+            }
+            (ReportRules.DRAFT.equals(row.reportStatus()) ? draft : counted).add(new BigDecimal[]{row.fromKp(), row.toKp()});
+        }
     }
 
     /** El avance de cada fase con algo que hacer en la via, ponderando sus actividades como el total. */

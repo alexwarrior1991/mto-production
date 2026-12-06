@@ -38,6 +38,12 @@ solo dibujen (`TrackMapResponse`):
 - `stages`: el avance ponderado de cada fase con algo que hacer en la vía, y `ratio`, el de la vía, el mismo
   que da su tira.
 
+Una línea sobre un cantón puede decir **entre qué KP se tendió** (`fromKp`, `toKp`: los dos o ninguno, distintos y
+dentro del cantón; fuera es el 409 `PRG-001`). Con ellos y sin `quantity`, los metros son su distancia. El mapa
+sabe entonces qué vanos están tendidos: uno lo está si esos tramos lo cubren entero en todas las actividades de
+tendido, está empezado si alguno lo pisa (o si hay metros sin situar, de una línea que no dijo dónde), y pendiente
+si no. Un cantón entero hecho deja todos sus vanos hechos, diga o no dónde.
+
 Cada poste trae además `cantileverParts`, sus ménsulas una a una (`{id, code, enabled, part}`): un poste de
 seccionamiento lleva dos y uno de aguja hasta tres, y cada una se dibuja con lo suyo.
 

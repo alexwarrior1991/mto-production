@@ -87,6 +87,9 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   el eje de los postes, los carriles de los cantones y el estado de cada parte se calculan aquí
   (`TrackMapLayout`), para que las dos aplicaciones solo dibujen; con cuatro lecturas, nunca una por poste. La
   fase de una actividad (`stage`, `V9`) es lo que pinta de un poste, y como su `scope`, no cambia nunca.
+- **Una línea de un cantón puede decir entre qué KP se tendió** (`from_kp`, `to_kp`, `V10`: los dos o ninguno, dentro
+  del cantón). Es opcional a propósito: lo de antes sigue valiendo por sus metros. El mapa pinta cada vano con lo
+  que esos tramos cubren (`TrackMapLayout.covers`); lo que no dice dónde deja sus vanos como empezados.
 - **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
   (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
   por equipo, fecha y turno.

@@ -79,7 +79,7 @@ public class ProgressQueryRepository {
 
     /** Lo registrado sobre un elemento o un canton: en que parte, cuando y si ya cuenta. */
     public record RecordedRow(UUID entryId, UUID activityId, UUID elementId, UUID wireRunId, BigDecimal quantity, UUID reportId,
-                              String reportCode, LocalDate reportDate, String reportStatus) {
+                              String reportCode, LocalDate reportDate, String reportStatus, BigDecimal fromKp, BigDecimal toKp) {
     }
 
     /** Lo que hizo un equipo de una actividad entre dos fechas. */
@@ -101,7 +101,7 @@ public class ProgressQueryRepository {
     /** Todo lo registrado sobre los elementos y los cantones de una via, tambien lo que esta en un borrador. */
     public List<RecordedRow> findRecordedOnTrack(Long trackId) {
         return jdbc.sql("""
-                        select entry.id, entry.activity_id, entry.element_id, entry.wire_run_id, entry.quantity,
+                        select entry.id, entry.activity_id, entry.element_id, entry.wire_run_id, entry.quantity, entry.from_kp, entry.to_kp,
                                report.id as report_id, report.code, report.report_date, report.status::text as status
                           from progress_entry entry
                           join daily_report report on report.id = entry.report_id
@@ -114,7 +114,7 @@ public class ProgressQueryRepository {
                 .query((row, index) -> new RecordedRow(row.getObject("id", UUID.class), row.getObject("activity_id", UUID.class),
                         row.getObject("element_id", UUID.class), row.getObject("wire_run_id", UUID.class), row.getBigDecimal("quantity"),
                         row.getObject("report_id", UUID.class), row.getString("code"), row.getObject("report_date", LocalDate.class),
-                        row.getString("status")))
+                        row.getString("status"), row.getBigDecimal("from_kp"), row.getBigDecimal("to_kp")))
                 .list();
     }
 
