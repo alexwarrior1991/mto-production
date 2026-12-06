@@ -241,6 +241,10 @@ class DailyReportServiceImpl implements DailyReportService {
         if (!Boolean.TRUE.equals(activity.getActive())) {
             throw new ValidationException("Activity %s is not active: nothing is recorded on it".formatted(activity.getCode()));
         }
+        if (!activity.getScope().isWireRun() && (request.fromKp() != null || request.toKp() != null)) {
+            throw new ValidationException("A stretch (fromKp, toKp) is only said on a wire run, and %s is measured on elements"
+                    .formatted(activity.getCode()));
+        }
         List<ProgressEntryResponse> recorded = activity.getScope().isWireRun()
                 ? List.of(recordOnWireRun(report, activity, request))
                 : recordOnElements(report, activity, request);
@@ -376,8 +380,19 @@ class DailyReportServiceImpl implements DailyReportService {
         if (request.elementIds() != null && !request.elementIds().isEmpty()) {
             throw new ValidationException("Activity %s is measured on a wire run, not on elements".formatted(activity.getCode()));
         }
-        if (request.wireRunId() == null || request.quantity() == null) {
-            throw new ValidationException("Say the wire run and the metres of %s (wireRunId, quantity)".formatted(activity.getCode()));
+        if ((request.fromKp() == null) != (request.toKp() == null)) {
+            throw new ValidationException("Say both kp of the stretch (fromKp, toKp), or neither");
+        }
+        boolean located = request.fromKp() != null;
+        if (located && request.fromKp().compareTo(request.toKp()) == 0) {
+            throw new ValidationException("The stretch needs two different kp (fromKp, toKp)");
+        }
+        // Con el tramo y sin metros, los metros son su distancia.
+        BigDecimal quantity = request.quantity() != null ? request.quantity()
+                : located ? request.toKp().subtract(request.fromKp()).abs() : null;
+        if (request.wireRunId() == null || quantity == null) {
+            throw new ValidationException("Say the wire run and the metres of %s (wireRunId, and quantity or fromKp and toKp)"
+                    .formatted(activity.getCode()));
         }
         WireRun run = wireRunRepository.findByIdForUpdate(request.wireRunId())
                 .orElseThrow(() -> new NotFoundException("Wire run", request.wireRunId()));
@@ -389,17 +404,28 @@ class DailyReportServiceImpl implements DailyReportService {
             throw new ValidationException("Wire run %s is not of execution package %d, the one of this report".formatted(run.getCode(),
                     report.getExecutionPackageId()));
         }
+        if (located) {
+            BigDecimal low = run.getStartKp().min(run.getEndKp());
+            BigDecimal high = run.getStartKp().max(run.getEndKp());
+            if (request.fromKp().min(request.toKp()).compareTo(low) < 0 || request.fromKp().max(request.toKp()).compareTo(high) > 0) {
+                throw new ProgressRuleException("Wire run %s goes from kp %s to kp %s: the stretch %s - %s is not within it".formatted(run.getCode(),
+                        run.getStartKp().toPlainString(), run.getEndKp().toPlainString(), request.fromKp().toPlainString(),
+                        request.toKp().toPlainString()));
+            }
+        }
         BigDecimal already = entryRepository.sumOnWireRun(activity.getId(), run.getId());
-        if (already.add(request.quantity()).compareTo(run.getLengthM()) > 0) {
+        if (already.add(quantity).compareTo(run.getLengthM()) > 0) {
             throw new ProgressRuleException("Wire run %s is %s m long and '%s' already has %s m recorded: %s m more do not fit"
                     .formatted(run.getCode(), run.getLengthM().toPlainString(), activity.getName(), already.toPlainString(),
-                            request.quantity().toPlainString()));
+                            quantity.toPlainString()));
         }
         ProgressEntry entry = entryRepository.saveAndFlush(ProgressEntry.builder()
                 .report(report)
                 .activity(activity)
                 .wireRun(run)
-                .quantity(request.quantity())
+                .quantity(quantity)
+                .fromKp(request.fromKp())
+                .toKp(request.toKp())
                 .notes(normalize(request.notes()))
                 .build());
         return toResponse(entry, null);
@@ -530,7 +556,7 @@ class DailyReportServiceImpl implements DailyReportService {
                 element == null ? null : new ProgressEntryResponse.ElementRef(element.getId(), element.getType(), element.getCode(),
                         element.getTrackId(), element.getKp(), element.isEnabled()),
                 run == null ? null : new ProgressEntryResponse.WireRunRef(run.getId(), run.getCode(), run.getTrackId(), run.getLengthM()),
-                entry.getQuantity(), entry.getNotes(), warning);
+                entry.getQuantity(), entry.getNotes(), warning, entry.getFromKp(), entry.getToKp());
     }
 
     private static String normalize(String text) {

@@ -19,7 +19,10 @@ public record ProgressEntryResponse(
         WireRunRef wireRun,
         BigDecimal quantity,
         String notes,
-        String warning
+        String warning,
+        /** Entre que KP se tendio, si se dijo; solo sobre un canton. */
+        BigDecimal fromKp,
+        BigDecimal toKp
 ) {
 
     public record ElementRef(UUID id, WorkElementType type, String code, Long trackId, BigDecimal kp, boolean enabled) {

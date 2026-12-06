@@ -1337,6 +1337,60 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(WorkStage.WIRING, activities.findByCode("FINAL_CHECK").stage());
     }
 
+    /**
+     * Una linea sobre un canton puede decir entre que KP se tendio: sus metros son entonces esa distancia, y el mapa
+     * sabe que vanos estan tendidos (los que esos tramos cubren enteros en todas las actividades), cuales empezados y
+     * cuales sin tocar. Lo que no dice donde deja sus vanos como empezados.
+     */
+    @Test
+    void aStretchBetweenTwoKpSaysWhichSpansOfTheWireRunAreStrung() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> poles = profilesWithFoundation(track, ep, 4);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("50"), new BigDecimal("200"), null, null));
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
+                .map(ActivityResponse::code).toList();
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+
+        ProgressEntryResponse first = reports.addEntries(report, new ProgressEntriesRequest(wiring.getFirst(), null, run.id(), null, null,
+                new BigDecimal("100"), new BigDecimal("50"))).getFirst();
+        assertEquals(0, new BigDecimal("50").compareTo(first.quantity()), "Without metres, the distance between its two kp");
+        assertEquals(0, new BigDecimal("100").compareTo(first.fromKp()));
+        assertEquals(0, new BigDecimal("50").compareTo(first.toKp()));
+        for (String code : wiring.subList(1, wiring.size())) {
+            reports.addEntries(report, new ProgressEntriesRequest(code, null, run.id(), null, null, new BigDecimal("50"), new BigDecimal("100")));
+        }
+
+        assertThrows(ValidationException.class, () -> reports.addEntries(report, new ProgressEntriesRequest(wiring.getFirst(), null, run.id(),
+                BigDecimal.TEN, null, new BigDecimal("100"), null)), "One kp alone");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report, new ProgressEntriesRequest(wiring.getFirst(), null, run.id(),
+                null, null, new BigDecimal("100"), new BigDecimal("100"))), "The same kp twice");
+        assertThrows(ProgressRuleException.class, () -> reports.addEntries(report, new ProgressEntriesRequest(wiring.getFirst(), null, run.id(),
+                null, null, new BigDecimal("150"), new BigDecimal("230"))), "Past the end of the wire run");
+        assertThrows(ValidationException.class, () -> reports.addEntries(report, new ProgressEntriesRequest("SETTING_OUT", poles.subList(0, 1),
+                null, null, null, new BigDecimal("50"), new BigDecimal("100"))), "A stretch on an element");
+        assertEquals(wiring.size(), reports.findById(report).entries().size(), "Nothing of what was refused was kept");
+
+        // En borrador el primer vano esta empezado; enviado, tendido. Los otros dos, sin tocar.
+        assertEquals(List.of(TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.PENDING, TrackMapLayout.State.PENDING),
+                progress.map(track).spans().stream().map(TrackMapResponse.Span::state).toList());
+        reports.submit(report);
+        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.PENDING, TrackMapLayout.State.PENDING),
+                progress.map(track).spans().stream().map(TrackMapResponse.Span::state).toList());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, progress.map(track).wireRuns().getFirst().state());
+
+        // Un tramo que solo pisa el segundo vano lo empieza; unos metros sin decir donde empiezan el que queda.
+        UUID night = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null)).id();
+        reports.addEntries(night, new ProgressEntriesRequest(wiring.getFirst(), null, run.id(), null, null, new BigDecimal("100"),
+                new BigDecimal("130")));
+        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.PENDING),
+                progress.map(track).spans().stream().map(TrackMapResponse.Span::state).toList());
+        reports.addEntries(night, new ProgressEntriesRequest(wiring.get(1), null, run.id(), BigDecimal.TEN, null));
+        assertEquals(List.of(TrackMapLayout.State.DONE, TrackMapLayout.State.IN_PROGRESS, TrackMapLayout.State.IN_PROGRESS),
+                progress.map(track).spans().stream().map(TrackMapResponse.Span::state).toList());
+    }
+
     @Test
     void theListOfReportsSaysHowMuchEachHasAndThePerformanceOfEachTeam() {
         long ep = randomId();

@@ -176,6 +176,20 @@ class DomainModelTest {
         assertNull(TrackMapLayout.worst(List.of()), "Nothing to judge");
     }
 
+    @Test
+    void stretchesOfKpCoverASpanOnlyIfTogetherTheyLeaveNoGap() {
+        BigDecimal low = new BigDecimal("100");
+        BigDecimal high = new BigDecimal("150");
+
+        assertTrue(TrackMapLayout.covers(List.<BigDecimal[]>of(span("90", "160")), low, high));
+        assertTrue(TrackMapLayout.covers(List.of(span("130", "150"), span("125", "100"), span("125", "130")), low, high),
+                "In any order and in either direction, as long as they touch");
+        assertEquals(false, TrackMapLayout.covers(List.of(span("100", "120"), span("121", "150")), low, high), "A metre missing");
+        assertEquals(false, TrackMapLayout.covers(List.of(), low, high));
+        assertTrue(TrackMapLayout.overlaps(List.<BigDecimal[]>of(span("140", "400")), low, high));
+        assertEquals(false, TrackMapLayout.overlaps(List.of(span("150", "400"), span("0", "100")), low, high), "Touching an end is not being in it");
+    }
+
     private static BigDecimal[] span(String from, String to) {
         return new BigDecimal[]{new BigDecimal(from), new BigDecimal(to)};
     }

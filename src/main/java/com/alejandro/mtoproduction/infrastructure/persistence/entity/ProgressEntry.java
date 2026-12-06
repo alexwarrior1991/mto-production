@@ -63,6 +63,13 @@ public class ProgressEntry extends VersionedEntity {
     @Column(name = "quantity", nullable = false, precision = 12, scale = 3)
     private BigDecimal quantity;
 
+    /** Entre que KP se tendio, si se dijo: solo sobre un canton, y los dos o ninguno. */
+    @Column(name = "from_kp", precision = 12, scale = 3)
+    private BigDecimal fromKp;
+
+    @Column(name = "to_kp", precision = 12, scale = 3)
+    private BigDecimal toKp;
+
     @Size(max = 500)
     @Column(name = "notes", length = 500)
     private String notes;

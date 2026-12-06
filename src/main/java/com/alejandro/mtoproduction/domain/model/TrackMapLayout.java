@@ -136,6 +136,31 @@ public final class TrackMapLayout {
         return List.of(lanes);
     }
 
+    /**
+     * Si unos tramos de kp, juntos, cubren entero el que va de {@code low} a {@code high}. Los tramos llegan en
+     * cualquier orden y en cualquier sentido; dos que se tocan o se solapan cuentan como uno.
+     */
+    public static boolean covers(List<BigDecimal[]> stretches, BigDecimal low, BigDecimal high) {
+        List<BigDecimal[]> sorted = stretches.stream()
+                .map(stretch -> new BigDecimal[]{stretch[0].min(stretch[1]), stretch[0].max(stretch[1])})
+                .sorted(Comparator.comparing((BigDecimal[] stretch) -> stretch[0]))
+                .toList();
+        BigDecimal reached = low;
+        for (BigDecimal[] stretch : sorted) {
+            if (stretch[0].compareTo(reached) > 0) {
+                break;
+            }
+            reached = reached.max(stretch[1]);
+        }
+        return reached.compareTo(high) >= 0;
+    }
+
+    /** Si alguno de los tramos pisa, en algo mas que un punto, el que va de {@code low} a {@code high}. */
+    public static boolean overlaps(List<BigDecimal[]> stretches, BigDecimal low, BigDecimal high) {
+        return stretches.stream().anyMatch(stretch -> stretch[0].min(stretch[1]).compareTo(high) < 0
+                && stretch[0].max(stretch[1]).compareTo(low) > 0);
+    }
+
     private static boolean between(BigDecimal one, BigDecimal other, BigDecimal value) {
         return value.compareTo(one.min(other)) > 0 && value.compareTo(one.max(other)) < 0;
     }
