@@ -19,6 +19,8 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V9__add_stage_to_work_activity` | El tipo `work_stage` y la columna `stage` de `work_activity` (y de su gemela `_aud`), con el `CHECK` que la liga a su `scope` |
 | `V10__add_kp_range_to_progress_entry` | `from_kp` y `to_kp` de `progress_entry` (y de su gemela `_aud`): entre qué KP se tendió una línea de un cantón, los dos o ninguno |
 | `V11__create_track_station` | `track_station (track_id, station_id)`: todas las estaciones por las que pasa cada vía, que escribe el manejador de perfiles con `track.stationIds`; antes solo se guardaba la primera. Sin auditar ni entidad: SQL nativo |
+| `V12__add_catenary_system_applicabilities` | `CONVENTIONAL` y `RIGID` en `work_applicability`. En su propia migración: PostgreSQL no deja usar un valor de enumerado en la transacción que lo añade |
+| `V13__add_catenary_systems` | El enumerado `wire_system` y `wire_run.system` (por defecto `FLEXIBLE`; también en `_aud`); `work_element.rigid`; `work_activity.wire_systems` (y `_aud`), con su `CHECK` (lo lleva una actividad de cantón, y solo ella); el izado y el vestido de poste y las actividades de ménsula pasan a `CONVENTIONAL`; y cinco actividades nuevas: `RIGID_SUPPORT`, `RIGID_BAR_ASSEMBLY`, `RIGID_CONTACT_WIRE`, `FEEDER_CABLE` y `RETURN_CABLE` |
 
 ## Tablas
 

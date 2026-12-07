@@ -230,7 +230,8 @@ class ProgressServiceImpl implements ProgressService {
         for (WireRun run : wireRunRepository.findByTrackIdOrderByStartKpAscIdAsc(trackId)) {
             Map<String, TrackProgressResponse.Metres> metres = new LinkedHashMap<>();
             for (WorkActivity activity : catalogue) {
-                if (!activity.getScope().isWireRun()) {
+                // Solo lo que le aplica a su sistema: un tramo de rigida no lleva sustentador ni pendolas.
+                if (!activity.appliesTo(run.getSystem())) {
                     continue;
                 }
                 BigDecimal done = BigDecimal.ZERO;
@@ -247,7 +248,7 @@ class ProgressServiceImpl implements ProgressService {
                 metres.put(codes.get(activity.getId()), new TrackProgressResponse.Metres(done, draft));
             }
             runs.add(new TrackProgressResponse.WireRun(run.getId(), run.getCode(), run.getStartKp(), run.getEndKp(), run.getLengthM(),
-                    Boolean.TRUE.equals(run.getEnabled()), metres));
+                    Boolean.TRUE.equals(run.getEnabled()), metres, run.getSystem()));
         }
 
         return new TrackProgressResponse(trackId, elementRepository.findExecutionPackageOfTrack(trackId).orElse(null), ratio.value(),

@@ -42,6 +42,6 @@ class WorkElementServiceImpl implements WorkElementService {
                 element.getTrackId(), element.getExecutionPackageId(), element.getStationId(), element.getKp(), element.getOrderInTrack(),
                 element.getParentSourceId(), element.isHasFoundation(), element.isHasAnchorage(), element.isHasPortal(),
                 element.getFoundationCode(), element.getPoleTypeCode(), element.getPortalCode(), element.getAnchorageCodes(),
-                element.getSectioningCodes(), element.getProfileStatus(), element.isEnabled());
+                element.getSectioningCodes(), element.getProfileStatus(), element.isEnabled(), element.isRigid());
     }
 }

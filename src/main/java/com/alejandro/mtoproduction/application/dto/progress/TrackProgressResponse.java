@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.application.dto.progress;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkScope;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
@@ -50,7 +51,7 @@ public record TrackProgressResponse(
 
     /** Un canton con los metros de cada actividad: los que cuentan y los que estan en un borrador. */
     public record WireRun(UUID id, String code, BigDecimal startKp, BigDecimal endKp, BigDecimal lengthM, boolean enabled,
-                          Map<String, Metres> metres) {
+                          Map<String, Metres> metres, WireSystem system) {
     }
 
     public record Metres(BigDecimal done, BigDecimal draft) {

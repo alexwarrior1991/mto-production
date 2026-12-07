@@ -399,6 +399,9 @@ class DailyReportServiceImpl implements DailyReportService {
         if (!Boolean.TRUE.equals(run.getEnabled())) {
             throw new ValidationException("Wire run %s is disabled: nothing is recorded on it".formatted(run.getCode()));
         }
+        if (!activity.appliesTo(run.getSystem())) {
+            throw new ValidationException("'%s' does not apply to wire run %s (%s)".formatted(activity.getName(), run.getCode(), run.getSystem()));
+        }
         Long packageOfRun = elementRepository.findExecutionPackageOfTrack(run.getTrackId()).orElse(null);
         if (!report.getExecutionPackageId().equals(packageOfRun)) {
             throw new ValidationException("Wire run %s is not of execution package %d, the one of this report".formatted(run.getCode(),

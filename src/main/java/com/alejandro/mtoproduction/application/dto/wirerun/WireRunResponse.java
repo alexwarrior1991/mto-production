@@ -2,6 +2,8 @@ package com.alejandro.mtoproduction.application.dto.wirerun;
 
 import com.alejandro.mtoproduction.application.dto.common.AuditMetadataResponse;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
+
 import java.math.BigDecimal;
 import java.util.UUID;
 
@@ -17,6 +19,8 @@ public record WireRunResponse(
         String notes,
         Boolean enabled,
         Long version,
-        AuditMetadataResponse audit
+        AuditMetadataResponse audit,
+        /** Lo que se tiende en el: de ello depende que actividades le aplican. */
+        WireSystem system
 ) {
 }

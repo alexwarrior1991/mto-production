@@ -18,6 +18,7 @@ import com.alejandro.mtoproduction.application.service.EntityAuditService;
 import com.alejandro.mtoproduction.application.service.WireRunService;
 import com.alejandro.mtoproduction.domain.model.WireRunPlanner;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireRun;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressEntryRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WireRunRepository;
@@ -62,6 +63,7 @@ class WireRunServiceImpl implements WireRunService {
                 .endKp(request.endKp())
                 .lengthM(request.lengthM() != null ? request.lengthM() : request.endKp().subtract(request.startKp()))
                 .notes(normalize(request.notes()))
+                .system(request.system() == null ? WireSystem.FLEXIBLE : request.system())
                 .build();
         requireConsistent(run);
         return toResponse(repository.saveAndFlush(run));
@@ -87,6 +89,14 @@ class WireRunServiceImpl implements WireRunService {
         PatchRules.set(patch, "lengthM", values.lengthM(), run::setLengthM);
         PatchRules.set(patch, "notes", normalize(values.notes()), run::setNotes);
         PatchRules.set(patch, "enabled", values.enabled(), run::setEnabled);
+        if (values.system() != null && values.system() != run.getSystem()) {
+            // Lo registrado se midio con las actividades de su sistema: con otro, dejaria de contar.
+            if (entryRepository.existsOnWireRun(run.getId())) {
+                throw new ProgressRuleException("Wire run %s has progress recorded on it as %s: its system cannot change".formatted(run.getCode(),
+                        run.getSystem()));
+            }
+            run.setSystem(values.system());
+        }
         requireConsistent(run);
         BigDecimal recorded = entryRepository.maxRecordedOnWireRun(run.getId());
         if (run.getLengthM() != null && recorded.compareTo(run.getLengthM()) > 0) {
@@ -161,7 +171,7 @@ class WireRunServiceImpl implements WireRunService {
 
     private WireRunResponse toResponse(WireRun run, Long executionPackageId) {
         return new WireRunResponse(run.getId(), run.getCode(), run.getTrackId(), executionPackageId, run.getStartKp(), run.getEndKp(),
-                run.getLengthM(), run.getNotes(), run.getEnabled(), run.getVersion(), auditableMapper.toAuditMetadata(run));
+                run.getLengthM(), run.getNotes(), run.getEnabled(), run.getVersion(), auditableMapper.toAuditMetadata(run), run.getSystem());
     }
 
     /** El kp final no es anterior al inicial, y un canton mide algo. */

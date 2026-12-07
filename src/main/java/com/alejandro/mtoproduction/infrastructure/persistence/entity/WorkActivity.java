@@ -68,6 +68,14 @@ public class WorkActivity extends VersionedEntity {
     @Column(name = "stage", nullable = false, updatable = false, columnDefinition = "work_stage")
     private WorkStage stage;
 
+    /**
+     * A que sistemas de tendido aplica una actividad de canton, separados por comas ({@code FLEXIBLE,TRAMWAY});
+     * nulo en las que no se miden sobre un canton. Como el {@code scope}, no cambia nunca.
+     */
+    @Size(max = 100)
+    @Column(name = "wire_systems", updatable = false, length = 100)
+    private String wireSystems;
+
     @NotNull
     @Column(name = "weight", nullable = false, precision = 6, scale = 2)
     private BigDecimal weight;
@@ -75,4 +83,18 @@ public class WorkActivity extends VersionedEntity {
     @NotNull
     @Column(name = "active", nullable = false)
     private Boolean active;
+
+    /** Los sistemas de tendido a los que aplica, en el orden del enumerado; vacio si no se mide sobre un canton. */
+    public java.util.List<WireSystem> systems() {
+        if (wireSystems == null || wireSystems.isBlank()) {
+            return java.util.List.of();
+        }
+        java.util.Set<String> names = java.util.Set.of(wireSystems.split("\\s*,\\s*"));
+        return java.util.Arrays.stream(WireSystem.values()).filter(system -> names.contains(system.name())).toList();
+    }
+
+    /** Si se hace sobre un tramo de ese sistema. */
+    public boolean appliesTo(WireSystem system) {
+        return scope.isWireRun() && systems().contains(system);
+    }
 }

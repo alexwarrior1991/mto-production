@@ -105,7 +105,7 @@ class TrackMapAssembler {
                     poles.add(new TrackMapResponse.Pole(profile.getId(), profile.getCode(), profile.getKp(), profile.isEnabled(),
                             WireRunPlanner.isCatenaryTermination(profile.getAnchorageCodes()), profile.isHasPortal(), cantilevers.size(),
                             TrackMapLayout.worst(parts.values().stream().map(TrackMapResponse.Part::state).toList()), parts,
-                            List.copyOf(cantileverParts)));
+                            List.copyOf(cantileverParts), profile.isRigid()));
                 });
 
         List<BigDecimal> poleKps = shownPoles.stream().map(WorkElement::getKp).toList();
@@ -196,6 +196,10 @@ class TrackMapAssembler {
             Weighted ratio = new Weighted();
             boolean anything = false;
             for (WorkActivity activity : wiring) {
+                // Solo lo que le aplica a su sistema: un tramo de rigida no lleva sustentador ni pendolas.
+                if (!activity.appliesTo(run.getSystem())) {
+                    continue;
+                }
                 BigDecimal[] metres = metresOf.getOrDefault(run.getId() + ":" + activity.getId(), NO_METRES);
                 BigDecimal done = metres[0];
                 BigDecimal draft = metres[1];
@@ -227,7 +231,7 @@ class TrackMapAssembler {
                     extents.get(index)[0], extents.get(index)[1], lanes.get(index), Boolean.TRUE.equals(run.getEnabled()),
                     ratios.get(index).value(),
                     TrackMapLayout.worst(activities.stream().map(TrackMapResponse.WireActivity::state).toList()), activities,
-                    segments(coverageOf.get(run.getId()), poleKps)));
+                    segments(coverageOf.get(run.getId()), poleKps), run.getSystem()));
         }
         return runs;
     }
@@ -289,7 +293,9 @@ class TrackMapAssembler {
         for (int index = 0; index + 1 < poles.size(); index++) {
             BigDecimal middle = BigDecimal.valueOf(index).add(TrackMapLayout.OVERHANG);
             List<TrackMapResponse.WireRun> covering = wireRuns.stream()
-                    .filter(run -> run.enabled() && run.state() != null && run.startPosition() != null && run.endPosition() != null
+                    // Solo la catenaria dibuja el vano: un feeder o un retorno que pasa por el es otro cable.
+                    .filter(run -> run.enabled() && run.system() != null && run.system().isCatenary()
+                            && run.state() != null && run.startPosition() != null && run.endPosition() != null
                             && run.startPosition().min(run.endPosition()).compareTo(middle) <= 0
                             && run.startPosition().max(run.endPosition()).compareTo(middle) >= 0)
                     .toList();
@@ -300,7 +306,8 @@ class TrackMapAssembler {
                 states.add(stateOnSpan(run, runsById.get(run.id()), coverageOf.getOrDefault(run.id(), List.of()), from, to));
             }
             spans.add(new TrackMapResponse.Span(index, from == null || to == null ? null : to.subtract(from).abs(),
-                    TrackMapLayout.worst(states), covering.stream().map(TrackMapResponse.WireRun::code).toList()));
+                    TrackMapLayout.worst(states), covering.stream().map(TrackMapResponse.WireRun::code).toList(),
+                    covering.isEmpty() ? null : covering.getFirst().system()));
         }
         return spans;
     }

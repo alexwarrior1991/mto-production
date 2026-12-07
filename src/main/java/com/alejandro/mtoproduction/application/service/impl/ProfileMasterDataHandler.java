@@ -96,6 +96,9 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
         // retorno figuran entre los anclajes del perfil y no llevan macizo. Donde se ancla la catenaria lo dicen sus
         // codigos (WITH_TENSIONING).
         boolean hasAnchorage = values.get("anchorageFoundation") != null;
+        // Un soporte de catenaria rigida (OCR, Overhead Conductor Rail) lo dice su tipo de soporte: no lleva poste ni
+        // mensula que montar. Un evento sin el dato es un apoyo convencional.
+        boolean rigid = isRigidSupport(code(values.get("supportType")).orElse(null));
         // Una via desactivada no se construye: sus perfiles dejan de contar hasta que vuelva.
         boolean enabled = !deleted && bool(track.get("enabled")).orElse(true);
 
@@ -104,7 +107,7 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
                 values.get("foundation") != null, hasAnchorage, values.get("portal") != null,
                 code(values.get("foundation")).orElse(null), code(values.get("poleType")).orElse(null),
                 code(values.get("portal")).orElse(null), codes(values.get("anchorages")), codes(values.get("sectionings")),
-                code(values.get("profileStatus")).orElse(null), enabled, sequenceNumber);
+                code(values.get("profileStatus")).orElse(null), rigid, enabled, sequenceNumber);
         if (written == 0) {
             LOGGER.info("Profile {} {} with sequence {} is older than what is kept: ignored", id, event.eventName(), sequenceNumber);
             return;
@@ -117,7 +120,7 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
             repository.removeOtherStationsOfTrack(trackId.get(), literal);
             repository.addStationsOfTrack(trackId.get(), literal);
         }
-        repository.propagateProfileToCantilevers(id, trackId.get(), executionPackageId, stationId, kp, orderInTrack);
+        repository.propagateProfileToCantilevers(id, trackId.get(), executionPackageId, stationId, kp, orderInTrack, rigid);
         repository.propagateProfileToDisconnectors(id, trackId.get(), kp, orderInTrack);
         if (executionPackageId != null) {
             repository.propagatePackageToTrack(trackId.get(), executionPackageId);
@@ -128,11 +131,16 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
                 Optional<Long> cantileverId = id(object(listed).get("id"));
                 if (cantileverId.isPresent()) {
                     cantilevers += repository.upsertCantileverOfProfile(cantileverId.get(), CantileverMasterDataHandler.unnamed(cantileverId.get()),
-                            id, trackId.get(), executionPackageId, stationId, kp, orderInTrack, sequenceNumber);
+                            id, trackId.get(), executionPackageId, stationId, kp, orderInTrack, rigid, sequenceNumber);
                 }
             }
         }
         LOGGER.debug("Profile {} {}: {} on track {}, enabled={}, {} cantilevers listed", id, event.eventName(), code.get(), trackId.get(),
                 enabled, cantilevers);
+    }
+
+    /** Si un tipo de soporte es de catenaria rigida: {@code OCR SUPPORT} en el maestro de {@code mto-configuration}. */
+    static boolean isRigidSupport(String supportTypeCode) {
+        return supportTypeCode != null && supportTypeCode.trim().toUpperCase(java.util.Locale.ROOT).startsWith("OCR");
     }
 }

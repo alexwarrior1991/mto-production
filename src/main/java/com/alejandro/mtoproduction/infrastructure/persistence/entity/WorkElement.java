@@ -94,6 +94,13 @@ public class WorkElement {
     @Column(name = "profile_status")
     private String profileStatus;
 
+    /**
+     * Si es un soporte de catenaria rigida (y, en una mensula, si lo es su apoyo): lo dice el tipo de soporte que
+     * publica {@code mto-configuration}. No lleva poste ni mensula que montar.
+     */
+    @Column(name = "rigid")
+    private boolean rigid;
+
     @Column(name = "enabled")
     private boolean enabled;
 
@@ -108,6 +115,8 @@ public class WorkElement {
             case WITH_ANCHORAGE -> hasAnchorage;
             case WITH_PORTAL -> hasPortal;
             case WITH_TENSIONING -> WireRunPlanner.isCatenaryTermination(anchorageCodes);
+            case CONVENTIONAL -> !rigid;
+            case RIGID -> rigid;
         };
     }
 }

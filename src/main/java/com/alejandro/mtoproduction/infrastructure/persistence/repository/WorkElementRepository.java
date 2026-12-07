@@ -78,11 +78,11 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
             insert into work_element (
                 type, source_entity_id, code, track_id, execution_package_id, station_id, kp, order_in_track,
                 has_foundation, has_anchorage, has_portal, foundation_code, pole_type_code, portal_code,
-                anchorage_codes, sectioning_codes, profile_status, enabled, source_sequence_number
+                anchorage_codes, sectioning_codes, profile_status, rigid, enabled, source_sequence_number
             ) values (
                 'PROFILE', :id, :code, :trackId, :executionPackageId, :stationId, :kp, :orderInTrack,
                 :hasFoundation, :hasAnchorage, :hasPortal, :foundationCode, :poleTypeCode, :portalCode,
-                :anchorageCodes, :sectioningCodes, :profileStatus, :enabled, :sequenceNumber
+                :anchorageCodes, :sectioningCodes, :profileStatus, :rigid, :enabled, :sequenceNumber
             ) on conflict (type, source_entity_id) do update
                set code = excluded.code,
                    track_id = excluded.track_id,
@@ -99,6 +99,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
                    anchorage_codes = excluded.anchorage_codes,
                    sectioning_codes = excluded.sectioning_codes,
                    profile_status = excluded.profile_status,
+                   rigid = excluded.rigid,
                    enabled = excluded.enabled,
                    source_sequence_number = coalesce(excluded.source_sequence_number, work_element.source_sequence_number),
                    updated_at = now()
@@ -120,6 +121,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
             @Param("anchorageCodes") String anchorageCodes,
             @Param("sectioningCodes") String sectioningCodes,
             @Param("profileStatus") String profileStatus,
+            @Param("rigid") boolean rigid,
             @Param("enabled") boolean enabled,
             @Param("sequenceNumber") Long sequenceNumber
     );
@@ -136,6 +138,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
                    station_id = :stationId,
                    kp = :kp,
                    order_in_track = :orderInTrack,
+                   rigid = :rigid,
                    updated_at = now()
              where type = 'CANTILEVER' and parent_source_id = :profileId
             """, nativeQuery = true)
@@ -145,7 +148,8 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
             @Param("executionPackageId") Long executionPackageId,
             @Param("stationId") Long stationId,
             @Param("kp") BigDecimal kp,
-            @Param("orderInTrack") Integer orderInTrack
+            @Param("orderInTrack") Integer orderInTrack,
+            @Param("rigid") boolean rigid
     );
 
     /**
@@ -192,11 +196,12 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
     @Query(value = """
             insert into work_element (
                 type, source_entity_id, code, parent_source_id, track_id, execution_package_id, station_id, kp,
-                order_in_track, enabled, source_sequence_number
+                order_in_track, rigid, enabled, source_sequence_number
             )
             select 'CANTILEVER', :id, :code, cast(:profileId as bigint),
                    coalesce(profile.track_id, cast(:trackId as bigint)), profile.execution_package_id, profile.station_id,
-                   coalesce(profile.kp, cast(:kp as numeric)), profile.order_in_track, :enabled, cast(:sequenceNumber as bigint)
+                   coalesce(profile.kp, cast(:kp as numeric)), profile.order_in_track, coalesce(profile.rigid, false), :enabled,
+                   cast(:sequenceNumber as bigint)
               from (select 1) one
               left join work_element profile
                 on profile.type = 'PROFILE' and profile.source_entity_id = cast(:profileId as bigint)
@@ -208,6 +213,10 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
                    station_id = coalesce(excluded.station_id, work_element.station_id),
                    kp = coalesce(excluded.kp, work_element.kp),
                    order_in_track = coalesce(excluded.order_in_track, work_element.order_in_track),
+                   -- El de su apoyo, si ya ha llegado; si no, el que tuviera.
+                   rigid = coalesce((select apoyo.rigid from work_element apoyo
+                                      where apoyo.type = 'PROFILE' and apoyo.source_entity_id = excluded.parent_source_id),
+                                    work_element.rigid),
                    enabled = excluded.enabled,
                    source_sequence_number = coalesce(excluded.source_sequence_number, work_element.source_sequence_number),
                    updated_at = now()
@@ -230,10 +239,10 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
     @Query(value = """
             insert into work_element (
                 type, source_entity_id, code, parent_source_id, track_id, execution_package_id, station_id, kp,
-                order_in_track, enabled, source_sequence_number
+                order_in_track, rigid, enabled, source_sequence_number
             ) values (
                 'CANTILEVER', :id, :code, :profileId, :trackId, :executionPackageId, :stationId, :kp,
-                :orderInTrack, true, :sequenceNumber
+                :orderInTrack, :rigid, true, :sequenceNumber
             ) on conflict (type, source_entity_id) do update
                set parent_source_id = excluded.parent_source_id,
                    track_id = excluded.track_id,
@@ -241,6 +250,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
                    station_id = excluded.station_id,
                    kp = excluded.kp,
                    order_in_track = excluded.order_in_track,
+                   rigid = excluded.rigid,
                    enabled = true,
                    source_sequence_number = coalesce(excluded.source_sequence_number, work_element.source_sequence_number),
                    updated_at = now()
@@ -254,6 +264,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
             @Param("stationId") Long stationId,
             @Param("kp") BigDecimal kp,
             @Param("orderInTrack") Integer orderInTrack,
+            @Param("rigid") boolean rigid,
             @Param("sequenceNumber") Long sequenceNumber
     );
 
