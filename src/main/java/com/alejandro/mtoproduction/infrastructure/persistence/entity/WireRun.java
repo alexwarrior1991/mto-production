@@ -2,6 +2,10 @@ package com.alejandro.mtoproduction.infrastructure.persistence.entity;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import org.hibernate.type.SqlTypes;
+import org.hibernate.annotations.JdbcTypeCode;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.EnumType;
 import jakarta.persistence.Table;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -55,6 +59,14 @@ public class WireRun extends VersionedEntity {
     @NotNull
     @Column(name = "length_m", nullable = false, precision = 12, scale = 3)
     private BigDecimal lengthM;
+
+    /** Lo que se tiende en el: de ello depende que actividades le aplican. */
+    @NotNull
+    @Builder.Default
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
+    @Column(name = "system", nullable = false, columnDefinition = "wire_system")
+    private WireSystem system = WireSystem.FLEXIBLE;
 
     @Size(max = 500)
     @Column(name = "notes", length = 500)

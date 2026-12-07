@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.application.dto.wirerun;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Size;
@@ -21,6 +22,13 @@ public record WireRunUpdateRequest(
         @DecimalMin(value = "0", inclusive = false) @Digits(integer = 9, fraction = 3) BigDecimal lengthM,
         @Size(max = 500) String notes,
         Boolean enabled,
-        Long version
+        Long version,
+        /** Solo cambia mientras no haya nada registrado sobre el: lo registrado se mide con su sistema. */
+        WireSystem system
 ) {
+
+    public WireRunUpdateRequest(String code, BigDecimal startKp, BigDecimal endKp, BigDecimal lengthM, String notes, Boolean enabled,
+                                Long version) {
+        this(code, startKp, endKp, lengthM, notes, enabled, version, null);
+    }
 }

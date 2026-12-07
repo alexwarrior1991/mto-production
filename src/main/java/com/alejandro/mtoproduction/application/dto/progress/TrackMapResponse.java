@@ -1,6 +1,7 @@
 package com.alejandro.mtoproduction.application.dto.progress;
 
 import com.alejandro.mtoproduction.domain.model.TrackMapLayout;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkStage;
 
@@ -48,7 +49,7 @@ public record TrackMapResponse(
      * {@code state} es nulo si no le aplica nada.
      */
     public record Pole(UUID id, String code, BigDecimal kp, boolean enabled, boolean anchorage, boolean portal, int cantilevers,
-                       TrackMapLayout.State state, Map<WorkStage, Part> parts, List<Cantilever> cantileverParts) {
+                       TrackMapLayout.State state, Map<WorkStage, Part> parts, List<Cantilever> cantileverParts, boolean rigid) {
     }
 
     /**
@@ -59,10 +60,11 @@ public record TrackMapResponse(
     }
 
     /**
-     * El vano entre el poste {@code index} y el siguiente. {@code state} es el del tendido de los cantones que lo
-     * cubren, y nulo si no lo cubre ninguno: todavia no hay canton dado de alta ahi.
+     * El vano entre el poste {@code index} y el siguiente. {@code state} es el del tendido de los cantones de
+     * catenaria que lo cubren, y nulo si no lo cubre ninguno: todavia no hay canton dado de alta ahi. {@code system}
+     * dice que catenaria es (flexible, tranviaria o rigida), para dibujarla como es; un feeder o un retorno no cuentan.
      */
-    public record Span(int index, BigDecimal lengthM, TrackMapLayout.State state, List<String> wireRuns) {
+    public record Span(int index, BigDecimal lengthM, TrackMapLayout.State state, List<String> wireRuns, WireSystem system) {
     }
 
     /** Un seccionador o un aislador. {@code poleId}, el poste en el que esta; sin el, va por su kp. */
@@ -76,7 +78,7 @@ public record TrackMapResponse(
      */
     public record WireRun(UUID id, String code, BigDecimal startKp, BigDecimal endKp, BigDecimal lengthM, BigDecimal startPosition,
                           BigDecimal endPosition, int lane, boolean enabled, BigDecimal ratio, TrackMapLayout.State state,
-                          List<WireActivity> activities, List<Segment> segments) {
+                          List<WireActivity> activities, List<Segment> segments, WireSystem system) {
     }
 
     /**

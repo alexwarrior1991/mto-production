@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.application.dto.wirerun;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -22,6 +23,13 @@ public record WireRunRequest(
         @NotNull @Digits(integer = 9, fraction = 3) BigDecimal startKp,
         @NotNull @Digits(integer = 9, fraction = 3) BigDecimal endKp,
         @DecimalMin(value = "0", inclusive = false) @Digits(integer = 9, fraction = 3) BigDecimal lengthM,
-        @Size(max = 500) String notes
+        @Size(max = 500) String notes,
+        /** Lo que se tiende en el; sin el, catenaria flexible. */
+        WireSystem system
 ) {
+
+    /** Un canton de catenaria flexible, que es lo que eran todos. */
+    public WireRunRequest(String code, Long trackId, BigDecimal startKp, BigDecimal endKp, BigDecimal lengthM, String notes) {
+        this(code, trackId, startKp, endKp, lengthM, notes, null);
+    }
 }

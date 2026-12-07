@@ -29,6 +29,8 @@ public record WorkElementResponse(
         String anchorageCodes,
         String sectioningCodes,
         String profileStatus,
-        boolean enabled
+        boolean enabled,
+        /** Si es un soporte de catenaria rigida (o la mensula de uno): no lleva poste que izar. */
+        boolean rigid
 ) {
 }

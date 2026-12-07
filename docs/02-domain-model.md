@@ -55,6 +55,8 @@ A qué perfiles aplica una actividad de perfil:
 | `WITH_ANCHORAGE` | los que tienen **macizo de anclaje** | `anchorageFoundation` del perfil. Un seccionamiento (`IO`) o un anclaje de retorno figuran entre sus anclajes y no llevan macizo |
 | `WITH_PORTAL` | los que llevan pórtico | `portal` del perfil |
 | `WITH_TENSIONING` | donde **se ancla la catenaria**: equipo de compensación o punto fijo | sus códigos de anclaje: uno que empiece por `CP` o `FP`, o un `AnCW` (`WireRunPlanner.isCatenaryTermination`, y la misma regla en SQL) |
+| `CONVENTIONAL` | un apoyo con poste y ménsula: todo menos un soporte de catenaria rígida. Lo llevan el izado y el vestido de poste y las tres actividades de ménsula | `work_element.rigid` es falso |
+| `RIGID` | un **soporte de catenaria rígida**, fijado al techo del túnel: su montaje (`RIGID_SUPPORT`) | `work_element.rigid`, que sale del tipo de soporte que publica `mto-configuration` (`supportType.code` empieza por `OCR`); la ménsula de un soporte de rígida lo hereda |
 
 ## Cantón (`wire_run`)
 
@@ -166,3 +168,31 @@ figura, por su nombre de usuario y sin distinguir mayúsculas, en algún equipo 
 jefe, supervisor, jefe de supervisores o lineman) solo escribe los partes de sus equipos; fuera es 403
 `SCP-403`. Quien no figura en ninguno, quien lleva `production-supervise` y todo con
 `app.scope.enabled=false` no tienen límite. Leer nunca se limita.
+
+## Sistemas de tendido: flexible, tranviaria, rígida, feeder y retorno
+
+La obra no es siempre catenaria flexible ferroviaria. El metro (la Linha Rubi de Metro do Porto) es en gran parte
+**catenaria rígida** en túnel (barras de carril conductor con el hilo de contacto dentro, colgadas de soportes
+de techo) y **catenaria tranviaria** en superficie (hilo de contacto sin sustentador ni péndolas), y sus feeders y
+su cable de retorno van por tramos propios, que no coinciden con los cantones.
+
+Por eso cada tramo de tendido (`wire_run`) dice su **sistema** (`system`, `V13`), y cada actividad de tendido, a
+qué sistemas aplica (`wire_systems`, que como su `scope` no cambia nunca):
+
+| Sistema | Qué es | Actividades que le aplican |
+|---|---|---|
+| `FLEXIBLE` | catenaria con sustentador, hilo de contacto y péndolas. Es el valor por defecto, y lo que eran todos los cantones | feeder y retorno, sustentador, hilo de contacto, pendolado, regulación, repaso |
+| `TRAMWAY` | catenaria tranviaria: solo hilo de contacto | hilo de contacto, regulación, repaso |
+| `RIGID` | catenaria rígida | montaje de barras de carril conductor, colocación del hilo en el carril, regulación, repaso |
+| `FEEDER` | un tramo de cable de feeder que no sigue un cantón | tendido de cable de feeder |
+| `RETURN` | un tramo de cable de retorno | tendido de cable de retorno |
+
+El avance de una actividad de tendido se mide solo sobre los tramos de sus sistemas, y registrar una sobre un tramo
+de otro sistema se rechaza (400). El sistema de un tramo se cambia mientras no tenga nada registrado (después,
+409 `PRG-001`): lo registrado se midió con las actividades del suyo. En el mapa, solo la catenaria (`FLEXIBLE`,
+`TRAMWAY`, `RIGID`) da estado a un vano, que dice de cuál es (`spans[].system`); un feeder o un retorno salen como
+su banda, y no pintan el vano.
+
+Las actividades son las básicas (del MQT de la Linha Rubi, tomo 11): no se siguen los cables menores, las
+protecciones ni la obra civil. La propuesta de cantones desde los anclajes es de catenaria flexible: los tramos de
+rígida, de feeder y de retorno se dan de alta a mano.

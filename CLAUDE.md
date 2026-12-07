@@ -92,6 +92,13 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   que esos tramos cubren (`TrackMapLayout.covers`); lo que no dice dónde se supone tendido desde el inicio del cantón,
   llenando lo que los tramos dichos dejan libre (`TrackMapLayout.coverage`, `assumed`), y con lo mismo salen los
   `segments` de cada cantón, que es con lo que se pinta su banda.
+- **Cada tramo de tendido dice su sistema, y cada actividad de tendido, a cuáles aplica** (`wire_run.system` y
+  `work_activity.wire_systems`, `V13`; `WireSystem`, `WorkActivity.appliesTo`): flexible, tranviaria, rígida, feeder o
+  retorno. El avance (`ProgressQueryRepository`), el registro (`recordOnWireRun`, 400), la tira y el mapa cuentan
+  cada actividad solo sobre los tramos de sus sistemas, y solo la catenaria da estado a un vano. Un soporte de
+  catenaria rígida (`work_element.rigid`, del `supportType` del perfil, que hereda su ménsula) no lleva poste ni
+  ménsula: `CONVENTIONAL` y `RIGID` van, como toda aplicabilidad, a `WorkElement.admits` y a `APPLIES`. Una actividad
+  nueva de tendido dice sus sistemas en su migración; el sistema de un tramo solo cambia sin nada registrado.
 - **Las estaciones de una vía son todas las de `track.stationIds`** (`track_station`, `V11`, que escribe el manejador
   de perfiles con cada evento aplicado, por SQL nativo): el mapa de una estación enseña también la vía que la tiene
   en segundo lugar. `work_element.station_id` sigue siendo la primera.

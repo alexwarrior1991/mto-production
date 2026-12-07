@@ -41,7 +41,9 @@ public class ProgressQueryRepository {
              or (activity.applicability = 'WITH_FOUNDATION' and element.has_foundation)
              or (activity.applicability = 'WITH_ANCHORAGE' and element.has_anchorage)
              or (activity.applicability = 'WITH_PORTAL' and element.has_portal)
-             or (activity.applicability = 'WITH_TENSIONING' and element.anchorage_codes ~* '(^|[,|])\\s*(cp|fp|an[0-9]*cw)'))
+             or (activity.applicability = 'WITH_TENSIONING' and element.anchorage_codes ~* '(^|[,|])\\s*(cp|fp|an[0-9]*cw)')
+             or (activity.applicability = 'CONVENTIONAL' and not element.rigid)
+             or (activity.applicability = 'RIGID' and element.rigid))
             """;
 
     private static final String PROGRESS = """
@@ -63,7 +65,7 @@ public class ProgressQueryRepository {
                                    join daily_report report on report.id = entry.report_id
                                   where entry.activity_id = activity.id and entry.wire_run_id = run.id and %1$s)), 0) as done
               from work_activity activity
-              join wire_run run on run.enabled
+              join wire_run run on run.enabled and run.system::text = any(string_to_array(activity.wire_systems, ','))
               left join track_execution_package package on package.track_id = run.track_id
              where activity.active and activity.scope = 'WIRE_RUN'
                and (cast(:executionPackageId as bigint) is null or package.execution_package_id = cast(:executionPackageId as bigint))

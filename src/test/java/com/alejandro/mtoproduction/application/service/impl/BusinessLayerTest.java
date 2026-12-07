@@ -60,6 +60,7 @@ import com.alejandro.mtoproduction.application.service.WorkElementService;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ProductionTeam;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkApplicability;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElement;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkScope;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
@@ -597,8 +598,23 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertTrue(codes.containsAll(List.of("SETTING_OUT", "FOUNDATION_EXCAVATION", "FOUNDATION_CONCRETE", "ANCHOR_FOUNDATION",
                 "POLE_ERECTION", "PORTAL", "POLE_DRESSING", "CANTILEVER_ASSEMBLY", "FEEDER_STRINGING", "MESSENGER_STRINGING",
                 "CONTACT_WIRE_STRINGING", "DROPPERS", "ADJUSTMENT", "DISCONNECTORS", "SECTION_INSULATORS", "EARTHING", "FINAL_CHECK",
-                "CANTILEVER_PREASSEMBLY", "TENSIONING_DEVICES", "CANTILEVER_ADJUSTMENT")));
-        assertEquals(20, catalogue.size());
+                "CANTILEVER_PREASSEMBLY", "TENSIONING_DEVICES", "CANTILEVER_ADJUSTMENT",
+                "RIGID_SUPPORT", "FEEDER_CABLE", "RETURN_CABLE", "RIGID_BAR_ASSEMBLY", "RIGID_CONTACT_WIRE")));
+        assertEquals(25, catalogue.size());
+        // Cada actividad de tendido dice a que sistemas aplica, y las demas a ninguno: las seis de siempre siguen en la
+        // flexible, y la rigida, el feeder y el retorno traen las suyas.
+        Map<String, List<WireSystem>> systems = catalogue.stream().collect(Collectors.toMap(ActivityResponse::code, ActivityResponse::wireSystems));
+        assertEquals(List.of(WireSystem.FLEXIBLE), systems.get("MESSENGER_STRINGING"));
+        assertEquals(List.of(WireSystem.FLEXIBLE), systems.get("FEEDER_STRINGING"));
+        assertEquals(List.of(WireSystem.FLEXIBLE, WireSystem.TRAMWAY), systems.get("CONTACT_WIRE_STRINGING"));
+        assertEquals(List.of(WireSystem.FLEXIBLE, WireSystem.TRAMWAY, WireSystem.RIGID), systems.get("ADJUSTMENT"));
+        assertEquals(List.of(WireSystem.RIGID), systems.get("RIGID_BAR_ASSEMBLY"));
+        assertEquals(List.of(WireSystem.FEEDER), systems.get("FEEDER_CABLE"));
+        assertEquals(List.of(WireSystem.RETURN), systems.get("RETURN_CABLE"));
+        assertTrue(systems.get("POLE_ERECTION").isEmpty());
+        assertEquals(WorkApplicability.CONVENTIONAL, activities.findByCode("POLE_ERECTION").applicability());
+        assertEquals(WorkApplicability.CONVENTIONAL, activities.findByCode("CANTILEVER_ASSEMBLY").applicability());
+        assertEquals(WorkApplicability.RIGID, activities.findByCode("RIGID_SUPPORT").applicability());
         // Como las instrucciones de montaje: la mensula se construye en taller, se monta y, con la catenaria ya
         // pendolada, se repasa; los equipos de compensacion van antes de tender.
         assertTrue(codes.indexOf("CANTILEVER_PREASSEMBLY") < codes.indexOf("CANTILEVER_ASSEMBLY"));
@@ -1223,7 +1239,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         }
         add(submitted, "SETTING_OUT", poles.get(1));
         add(submitted, "CANTILEVER_PREASSEMBLY", element(WorkElementType.CANTILEVER, second).getId());
-        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.wireSystems().contains(WireSystem.FLEXIBLE))
                 .map(ActivityResponse::code).toList();
         for (String code : wiring) {
             reports.addEntries(submitted, new ProgressEntriesRequest(code, null, first.id(), new BigDecimal("100"), null));
@@ -1375,7 +1391,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         UUID team = constructionTeam(ep);
         List<UUID> poles = profilesWithFoundation(track, ep, 4);
         WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("50"), new BigDecimal("200"), null, null));
-        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.wireSystems().contains(WireSystem.FLEXIBLE))
                 .map(ActivityResponse::code).toList();
         UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
 
@@ -1441,7 +1457,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         UUID team = constructionTeam(ep);
         profilesWithFoundation(track, ep, 4);
         WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("50"), new BigDecimal("200"), null, null));
-        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN)
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.wireSystems().contains(WireSystem.FLEXIBLE))
                 .map(ActivityResponse::code).toList();
         UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
         for (String code : wiring) {
@@ -1463,6 +1479,117 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(0, new BigDecimal("150").compareTo(segments.getFirst().toKp()));
         assertEquals(0, BigDecimal.ZERO.compareTo(segments.getFirst().startPosition()));
         assertEquals(0, new BigDecimal("2").compareTo(segments.getFirst().endPosition()));
+    }
+
+    /**
+     * Una obra de metro: catenaria rigida en tunel, tranviaria en superficie, y el feeder y el retorno por tramos
+     * propios. Cada tramo dice su sistema y solo le aplican las actividades de ese sistema; un soporte de rigida no
+     * lleva poste ni mensula que montar, sino su propio montaje. El avance cuenta solo lo que toca.
+     */
+    @Test
+    void aMetroLineWithRigidAndTramwayCatenaryCountsOnlyWhatAppliesToEachSystem() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        // Dos soportes de rigida en tunel (sin cimentacion) y dos postes en superficie.
+        long[] sources = {randomId(), randomId(), randomId(), randomId()};
+        for (int index = 0; index < sources.length; index++) {
+            Map<String, Object> extras = index < 2
+                    ? Map.of("supportType", Map.of("id", 9, "code", "OCR SUPPORT"))
+                    : Map.of("supportType", Map.of("id", 3, "code", "SINGLE CANTILEVER"), "foundation", Map.of("id", 1, "code", "M2"));
+            handle(CONFIGURATION, profile(sources[index], "R-" + (index + 1), track, ep, String.valueOf(index * 100), index + 1, extras), null);
+        }
+        long rigidArm = randomId();
+        long poleArm = randomId();
+        handle(CONFIGURATION, cantilever(rigidArm, "OCR", sources[0], track, "0", "updated"), null);
+        handle(CONFIGURATION, cantilever(poleArm, "DELTA", sources[2], track, "200", "updated"), null);
+        WorkElement support = element(WorkElementType.PROFILE, sources[0]);
+        WorkElement pole = element(WorkElementType.PROFILE, sources[2]);
+        assertTrue(support.isRigid());
+        assertFalse(pole.isRigid());
+        assertTrue(element(WorkElementType.CANTILEVER, rigidArm).isRigid(), "The arm of a rigid support, by its own event");
+        assertFalse(element(WorkElementType.CANTILEVER, poleArm).isRigid());
+        assertTrue(ProfileMasterDataHandler.isRigidSupport(" ocr support "));
+        assertFalse(ProfileMasterDataHandler.isRigidSupport("FLEXIBLE"));
+        assertFalse(ProfileMasterDataHandler.isRigidSupport(null));
+
+        WireRunResponse rigid = wireRuns.create(new WireRunRequest("R-01", track, BigDecimal.ZERO, new BigDecimal("100"), null, null, WireSystem.RIGID));
+        WireRunResponse tram = wireRuns.create(new WireRunRequest("T-01", track, new BigDecimal("100"), new BigDecimal("300"), null, null, WireSystem.TRAMWAY));
+        WireRunResponse feeder = wireRuns.create(new WireRunRequest("F-01", track, BigDecimal.ZERO, new BigDecimal("300"), null, null, WireSystem.FEEDER));
+        WireRunResponse back = wireRuns.create(new WireRunRequest("N-01", track, BigDecimal.ZERO, new BigDecimal("150"), null, null, WireSystem.RETURN));
+        assertEquals(WireSystem.RIGID, rigid.system());
+        assertEquals(WireSystem.FLEXIBLE, wireRuns.create(new WireRunRequest("X-01", randomId(), BigDecimal.ZERO, BigDecimal.TEN, null, null)).system(),
+                "Without a system, flexible catenary: what every wire run was");
+
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        // Lo que no es de su sistema se rechaza: ni sustentador en la rigida, ni barras en la tranviaria, ni poste en un soporte.
+        assertThrows(ValidationException.class, () -> reports.addEntries(report, new ProgressEntriesRequest("MESSENGER_STRINGING", null, rigid.id(),
+                BigDecimal.TEN, null)));
+        assertThrows(ValidationException.class, () -> reports.addEntries(report, new ProgressEntriesRequest("RIGID_BAR_ASSEMBLY", null, tram.id(),
+                BigDecimal.TEN, null)));
+        assertThrows(ValidationException.class, () -> reports.addEntries(report, new ProgressEntriesRequest("CONTACT_WIRE_STRINGING", null, feeder.id(),
+                BigDecimal.TEN, null)));
+        assertThrows(ValidationException.class, () -> add(report, "POLE_ERECTION", support.getId()));
+        assertThrows(ValidationException.class, () -> add(report, "RIGID_SUPPORT", pole.getId()));
+        assertThrows(ValidationException.class, () -> add(report, "CANTILEVER_ASSEMBLY", element(WorkElementType.CANTILEVER, rigidArm).getId()));
+
+        add(report, "RIGID_SUPPORT", support.getId());
+        add(report, "POLE_ERECTION", pole.getId());
+        add(report, "CANTILEVER_ASSEMBLY", element(WorkElementType.CANTILEVER, poleArm).getId());
+        reports.addEntries(report, new ProgressEntriesRequest("RIGID_BAR_ASSEMBLY", null, rigid.id(), new BigDecimal("100"), null));
+        reports.addEntries(report, new ProgressEntriesRequest("CONTACT_WIRE_STRINGING", null, tram.id(), new BigDecimal("50"), null));
+        reports.addEntries(report, new ProgressEntriesRequest("FEEDER_CABLE", null, feeder.id(), new BigDecimal("300"), null));
+        reports.addEntries(report, new ProgressEntriesRequest("RETURN_CABLE", null, back.id(), new BigDecimal("75"), null));
+        reports.submit(report);
+
+        // El avance cuenta cada actividad sobre lo suyo: las barras sobre los 100 m de rigida, el hilo de contacto sobre
+        // los 200 m de tranviaria, y el sustentador y el pendolado, sobre nada.
+        ProgressSummaryResponse summary = progress.summary(ep);
+        assertEquals(0, new BigDecimal("100").compareTo(activity(summary, "RIGID_BAR_ASSEMBLY").total()));
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "RIGID_BAR_ASSEMBLY").ratio()));
+        assertEquals(0, new BigDecimal("200").compareTo(activity(summary, "CONTACT_WIRE_STRINGING").total()));
+        assertEquals(0, new BigDecimal("0.25").compareTo(activity(summary, "CONTACT_WIRE_STRINGING").ratio()));
+        assertEquals(0, BigDecimal.ZERO.compareTo(activity(summary, "MESSENGER_STRINGING").total()));
+        assertNull(activity(summary, "MESSENGER_STRINGING").ratio(), "Nothing to string: it does not weigh on the total");
+        assertEquals(0, new BigDecimal("300").compareTo(activity(summary, "ADJUSTMENT").total()), "The rigid and the tramway catenary, not the cables");
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "FEEDER_CABLE").ratio()));
+        assertEquals(0, new BigDecimal("0.5").compareTo(activity(summary, "RETURN_CABLE").ratio()));
+        assertEquals(0, new BigDecimal("2").compareTo(activity(summary, "POLE_ERECTION").total()), "The two poles, not the two rigid supports");
+        assertEquals(0, new BigDecimal("2").compareTo(activity(summary, "RIGID_SUPPORT").total()));
+        assertEquals(0, BigDecimal.ONE.compareTo(activity(summary, "CANTILEVER_ASSEMBLY").total()), "The arm of the pole, not the one of the rigid support");
+
+        // La tira y el mapa dan a cada tramo solo sus actividades, y el mapa dice de que catenaria es cada vano.
+        TrackProgressResponse strip = progress.track(track);
+        TrackProgressResponse.WireRun stripRigid = strip.wireRuns().stream().filter(run -> run.code().equals("R-01")).findFirst().orElseThrow();
+        assertEquals(WireSystem.RIGID, stripRigid.system());
+        assertEquals(Set.of("RIGID_BAR_ASSEMBLY", "RIGID_CONTACT_WIRE", "ADJUSTMENT", "FINAL_CHECK"), stripRigid.metres().keySet());
+        TrackProgressResponse.Element stripSupport = strip.elements().stream().filter(row -> row.id().equals(support.getId())).findFirst().orElseThrow();
+        assertTrue(stripSupport.cells().containsKey("RIGID_SUPPORT"));
+        assertFalse(stripSupport.cells().containsKey("POLE_ERECTION"));
+
+        TrackMapResponse map = progress.map(track);
+        assertEquals(List.of(true, true, false, false), map.poles().stream().map(TrackMapResponse.Pole::rigid).toList());
+        assertEquals(List.of(WireSystem.RIGID, WireSystem.TRAMWAY, WireSystem.TRAMWAY), map.spans().stream().map(TrackMapResponse.Span::system).toList());
+        assertEquals(List.of("R-01"), map.spans().getFirst().wireRuns(), "The feeder and the return run over it are not its catenary");
+        TrackMapResponse.WireRun mapTram = map.wireRuns().stream().filter(run -> run.code().equals("T-01")).findFirst().orElseThrow();
+        assertEquals(WireSystem.TRAMWAY, mapTram.system());
+        assertEquals(List.of("CONTACT_WIRE_STRINGING", "ADJUSTMENT", "FINAL_CHECK"), mapTram.activities().stream().map(TrackMapResponse.WireActivity::code).toList());
+        TrackMapResponse.WireRun mapFeeder = map.wireRuns().stream().filter(run -> run.code().equals("F-01")).findFirst().orElseThrow();
+        assertEquals(TrackMapLayout.State.DONE, mapFeeder.state());
+        assertEquals(List.of("FEEDER_CABLE"), mapFeeder.activities().stream().map(TrackMapResponse.WireActivity::code).toList());
+
+        // El sistema de un tramo cambia mientras no tenga nada registrado; con algo, no.
+        assertThrows(ProgressRuleException.class, () -> wireRuns.patch(tram.id(), MergePatch.of(new WireRunUpdateRequest(null, null, null, null, null, null,
+                tram.version(), WireSystem.FLEXIBLE))));
+        WireRunResponse spare = wireRuns.create(new WireRunRequest("T-02", track, new BigDecimal("300"), new BigDecimal("350"), null, null, WireSystem.TRAMWAY));
+        assertEquals(WireSystem.RIGID, wireRuns.patch(spare.id(), MergePatch.of(new WireRunUpdateRequest(null, null, null, null, null, null,
+                spare.version(), WireSystem.RIGID))).system());
+
+        // Un apoyo que deja de ser de rigida vuelve a llevar poste, y su mensula con el.
+        handle(CONFIGURATION, profile(sources[1], "R-2", track, ep, "100", 2, Map.of("supportType", Map.of("id", 3, "code", "SINGLE CANTILEVER"))), null);
+        assertFalse(element(WorkElementType.PROFILE, sources[1]).isRigid());
+        handle(CONFIGURATION, profile(sources[0], "R-1", track, ep, "0", 1, Map.of("supportType", Map.of("id", 3, "code", "FLEXIBLE"))), null);
+        assertFalse(element(WorkElementType.CANTILEVER, rigidArm).isRigid(), "Its support told its arm");
     }
 
     @Test

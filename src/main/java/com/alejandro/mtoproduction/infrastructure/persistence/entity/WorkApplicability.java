@@ -12,5 +12,9 @@ public enum WorkApplicability {
     WITH_ANCHORAGE,
     WITH_PORTAL,
     /** Donde se ancla la catenaria (compensada o a punto fijo): lo dicen sus codigos de anclaje. */
-    WITH_TENSIONING
+    WITH_TENSIONING,
+    /** Un apoyo con poste y mensula: todo menos un soporte de catenaria rigida. */
+    CONVENTIONAL,
+    /** Un soporte de catenaria rigida, fijado al techo del tunel. */
+    RIGID
 }

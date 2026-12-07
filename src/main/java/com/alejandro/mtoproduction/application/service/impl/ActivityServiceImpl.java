@@ -76,6 +76,6 @@ class ActivityServiceImpl implements ActivityService {
     ActivityResponse toResponse(WorkActivity activity) {
         return new ActivityResponse(activity.getId(), activity.getCode(), activity.getName(), activity.getSortOrder(), activity.getScope(),
                 activity.getApplicability(), WorkUnit.of(activity.getScope()), activity.getWeight(), activity.getActive(),
-                activity.getVersion(), auditableMapper.toAuditMetadata(activity), activity.getStage());
+                activity.getVersion(), auditableMapper.toAuditMetadata(activity), activity.getStage(), activity.systems());
     }
 }
