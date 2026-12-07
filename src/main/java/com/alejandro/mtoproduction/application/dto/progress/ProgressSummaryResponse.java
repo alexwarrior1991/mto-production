@@ -8,7 +8,7 @@ import java.util.List;
 
 /**
  * El avance de un paquete, o de toda la obra sin {@code executionPackageId}. El total pondera cada
- * actividad por su peso; una actividad sin nada que hacer no cuenta.
+ * actividad por su peso; una actividad sin nada que hacer no cuenta. {@code stages} da lo mismo fase a fase.
  */
 public record ProgressSummaryResponse(
         Long executionPackageId,
@@ -16,6 +16,8 @@ public record ProgressSummaryResponse(
         BigDecimal ratio,
         BigDecimal plannedRatio,
         PlannedProgress.Status status,
-        List<ActivityProgressResponse> activities
+        List<ActivityProgressResponse> activities,
+        /** El avance de cada fase con algo que hacer, en el orden de la obra. */
+        List<StageProgressResponse> stages
 ) {
 }

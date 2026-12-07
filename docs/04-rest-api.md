@@ -18,6 +18,11 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks?executionPackageId=&stationId=` (con `stationId`, solo las vías que pasan por esa estación, sea la primera de la vía o no), `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
 
+`GET /progress` da además el avance **fase a fase** (`stages [{stage, ratio, plannedRatio, status, activities}]`, en el
+orden de la obra): las actividades de cada fase con algo que hacer, ponderadas por su peso como el total, con lo
+previsto y su estado solo de las que tienen objetivo. Cada actividad del resumen dice su `stage`, que es con lo que
+el panel las agrupa.
+
 Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
 
 `GET /tracks/{trackId}/map` es el **mapa de producción** de una vía, ya calculado para que las dos aplicaciones

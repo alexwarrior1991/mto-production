@@ -10,6 +10,7 @@ import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventMessag
 import com.alejandro.mtoproduction.application.dto.messaging.MasterDataChangedMessage;
 import com.alejandro.mtoproduction.application.dto.progress.ActivityProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.ProgressSummaryResponse;
+import com.alejandro.mtoproduction.application.dto.progress.StageProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TeamPerformanceResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TrackProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TrackProgressSummaryResponse;
@@ -1312,6 +1313,20 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(0, new BigDecimal("0.625").compareTo(stages.get(WorkStage.WIRING).ratio()), "100 of the 160 m of its two wire runs");
         assertEquals(TrackMapLayout.State.PENDING, stages.get(WorkStage.POLE).state(), "A draft does not count");
         assertEquals(TrackMapLayout.State.PENDING, stages.get(WorkStage.EQUIPMENT).state());
+
+        // El panel da lo mismo fase a fase para el paquete entero (aqui, esta via sola), en el orden de la obra, y cada
+        // actividad dice su fase.
+        ProgressSummaryResponse summary = progress.summary(ep);
+        assertEquals(List.of(WorkStage.FOUNDATION, WorkStage.POLE, WorkStage.CANTILEVER, WorkStage.WIRING, WorkStage.EQUIPMENT),
+                summary.stages().stream().map(StageProgressResponse::stage).toList());
+        StageProgressResponse foundationStage = summary.stages().getFirst();
+        assertEquals(0, new BigDecimal("0.2813").compareTo(foundationStage.ratio()), "The same figure as the map of its only track");
+        assertEquals(3, foundationStage.activities(), "Setting out, excavation and concrete: no anchor foundation here");
+        assertNull(foundationStage.plannedRatio(), "Nothing planned");
+        assertNull(foundationStage.status());
+        assertEquals(0, new BigDecimal("0.625").compareTo(summary.stages().get(3).ratio()));
+        assertEquals(WorkStage.WIRING, activity(summary, "DROPPERS").stage());
+        assertEquals(WorkStage.FOUNDATION, activity(summary, "SETTING_OUT").stage());
 
         // Lo retirado en el origen sin nada registrado deja de dibujarse, y con ello su vano.
         handle(CONFIGURATION, new IncomingEvent("profile", String.valueOf(sources[3]), "deleted",
