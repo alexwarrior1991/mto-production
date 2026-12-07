@@ -2,6 +2,7 @@ package com.alejandro.mtoproduction.application.dto.progress;
 
 import com.alejandro.mtoproduction.domain.model.PlannedProgress;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkScope;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkStage;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
 
 import java.math.BigDecimal;
@@ -26,6 +27,8 @@ public record ActivityProgressResponse(
         LocalDate plannedStart,
         LocalDate plannedEnd,
         BigDecimal plannedRatio,
-        PlannedProgress.Status status
+        PlannedProgress.Status status,
+        /** La fase de la obra a la que pertenece: con ella se agrupa el panel. */
+        WorkStage stage
 ) {
 }

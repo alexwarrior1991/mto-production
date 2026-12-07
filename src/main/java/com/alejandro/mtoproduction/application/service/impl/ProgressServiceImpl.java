@@ -30,6 +30,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Clock;
 import java.time.LocalDate;
+import com.alejandro.mtoproduction.application.dto.progress.StageProgressResponse;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkStage;
+import java.util.EnumMap;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -75,6 +78,9 @@ class ProgressServiceImpl implements ProgressService {
         Weighted actual = new Weighted();
         Weighted actualOfPlanned = new Weighted();
         Weighted planned = new Weighted();
+        // Lo mismo fase a fase: [real, real de las que tienen previsto, previsto], y cuantas actividades entran.
+        Map<WorkStage, Weighted[]> byStage = new EnumMap<>(WorkStage.class);
+        Map<WorkStage, Integer> countByStage = new EnumMap<>(WorkStage.class);
         for (WorkActivity activity : activeActivities()) {
             List<ProgressRow> own = rows.stream().filter(row -> row.activityId().equals(activity.getId())).toList();
             BigDecimal total = sum(own, ProgressRow::total);
@@ -94,18 +100,26 @@ class ProgressServiceImpl implements ProgressService {
                     WorkUnit.of(activity.getScope()), activity.getWeight(), total, done, total.subtract(done).max(BigDecimal.ZERO), ratio,
                     ownTargets.stream().map(ActivityTarget::getPlannedStart).min(Comparator.naturalOrder()).orElse(null),
                     ownTargets.stream().map(ActivityTarget::getPlannedEnd).max(Comparator.naturalOrder()).orElse(null),
-                    plannedRatio, PlannedProgress.status(ratio, plannedRatio)));
+                    plannedRatio, PlannedProgress.status(ratio, plannedRatio), activity.getStage()));
             if (ratio != null) {
+                Weighted[] stage = byStage.computeIfAbsent(activity.getStage(), key -> new Weighted[]{new Weighted(), new Weighted(), new Weighted()});
+                countByStage.merge(activity.getStage(), 1, Integer::sum);
                 actual.add(activity.getWeight(), ratio);
+                stage[0].add(activity.getWeight(), ratio);
                 if (plannedRatio != null) {
                     actualOfPlanned.add(activity.getWeight(), ratio);
                     planned.add(activity.getWeight(), plannedRatio);
+                    stage[1].add(activity.getWeight(), ratio);
+                    stage[2].add(activity.getWeight(), plannedRatio);
                 }
             }
         }
+        List<StageProgressResponse> stages = new ArrayList<>();
+        byStage.forEach((stage, weighted) -> stages.add(new StageProgressResponse(stage, weighted[0].value(), weighted[2].value(),
+                PlannedProgress.status(weighted[1].value(), weighted[2].value()), countByStage.get(stage))));
         // El estado del total compara lo real y lo previsto de las mismas actividades: las que tienen previsto.
         return new ProgressSummaryResponse(executionPackageId, today, actual.value(), planned.value(),
-                PlannedProgress.status(actualOfPlanned.value(), planned.value()), activities);
+                PlannedProgress.status(actualOfPlanned.value(), planned.value()), activities, stages);
     }
 
     @Override
