@@ -1,5 +1,7 @@
 package com.alejandro.mtoproduction.application.dto.wirerun;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
+
 import java.math.BigDecimal;
 
 /**
@@ -16,6 +18,8 @@ public record WireRunProposal(
         String endProfile,
         boolean exists,
         /** Lo que el diseno no admite tal cual (un canton mas largo que el maximo); nulo si nada. Se propone igual. */
-        String warning
+        String warning,
+        /** El sistema del tramo: el de rigida lo dicen sus soportes; el de los demas, quien pide la propuesta. */
+        WireSystem system
 ) {
 }

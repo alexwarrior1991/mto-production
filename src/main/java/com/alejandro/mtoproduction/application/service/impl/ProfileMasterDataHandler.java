@@ -98,7 +98,8 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
         boolean hasAnchorage = values.get("anchorageFoundation") != null;
         // Un soporte de catenaria rigida (OCR, Overhead Conductor Rail) lo dice su tipo de soporte: no lleva poste ni
         // mensula que montar. Un evento sin el dato es un apoyo convencional.
-        boolean rigid = isRigidSupport(code(values.get("supportType")).orElse(null));
+        String supportType = code(values.get("supportType")).map(value -> EventValues.truncate(value, 100)).orElse(null);
+        boolean rigid = isRigidSupport(supportType);
         // Una via desactivada no se construye: sus perfiles dejan de contar hasta que vuelva.
         boolean enabled = !deleted && bool(track.get("enabled")).orElse(true);
 
@@ -107,7 +108,7 @@ class ProfileMasterDataHandler implements IncomingEventHandler {
                 values.get("foundation") != null, hasAnchorage, values.get("portal") != null,
                 code(values.get("foundation")).orElse(null), code(values.get("poleType")).orElse(null),
                 code(values.get("portal")).orElse(null), codes(values.get("anchorages")), codes(values.get("sectionings")),
-                code(values.get("profileStatus")).orElse(null), rigid, enabled, sequenceNumber);
+                code(values.get("profileStatus")).orElse(null), rigid, supportType, enabled, sequenceNumber);
         if (written == 0) {
             LOGGER.info("Profile {} {} with sequence {} is older than what is kept: ignored", id, event.eventName(), sequenceNumber);
             return;

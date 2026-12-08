@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.application.service;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.application.dto.audit.EntityRevisionResponse;
 import com.alejandro.mtoproduction.application.dto.common.MergePatch;
 import com.alejandro.mtoproduction.application.dto.common.PageResponse;
@@ -29,8 +30,14 @@ public interface WireRunService {
      * Los cantones que saldrian de los anclajes de una via. No guarda nada.
      *
      * @param anchorageCode si viene, solo cuentan los perfiles cuyos codigos de anclaje lo contienen
+     * @param system        el sistema de lo propuesto que no es de catenaria rigida (la rigida la dicen sus soportes):
+     *                      sin codigo de anclaje, flexible (por defecto) o tranviaria; con el, cualquiera
      */
-    List<WireRunProposal> propose(Long trackId, String anchorageCode);
+    List<WireRunProposal> propose(Long trackId, String anchorageCode, WireSystem system);
+
+    default List<WireRunProposal> propose(Long trackId, String anchorageCode) {
+        return propose(trackId, anchorageCode, null);
+    }
 
     PageResponse<EntityRevisionResponse<WireRunResponse>> findRevisions(UUID id, Pageable pageable);
 }

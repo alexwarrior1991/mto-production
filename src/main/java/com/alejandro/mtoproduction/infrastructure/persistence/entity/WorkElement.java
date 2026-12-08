@@ -85,6 +85,10 @@ public class WorkElement {
     @Column(name = "portal_code")
     private String portalCode;
 
+    /** El tipo de soporte del perfil, como lo publica mto-configuration; nulo si no lo dice. */
+    @Column(name = "support_type_code")
+    private String supportTypeCode;
+
     @Column(name = "anchorage_codes")
     private String anchorageCodes;
 

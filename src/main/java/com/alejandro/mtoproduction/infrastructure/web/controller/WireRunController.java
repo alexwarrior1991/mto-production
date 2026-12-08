@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.infrastructure.web.controller;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.application.dto.audit.EntityRevisionResponse;
 import com.alejandro.mtoproduction.application.dto.common.MergePatch;
 import com.alejandro.mtoproduction.application.dto.common.PageResponse;
@@ -78,11 +79,14 @@ public class WireRunController {
 
     @Operation(summary = "Propose the wire runs of a track", description = "One between every two consecutive profiles with an "
             + "anchorage, in the physical order of the track. Nothing is saved: review them and create the ones that are right. "
-            + "With anchorageCode only the profiles whose anchorage codes contain it count.")
+            + "With anchorageCode only the profiles whose anchorage codes contain it count. On a track with rigid catenary "
+            + "its stretches are proposed from overlap to overlap, as RIGID; system says what the other proposals are "
+            + "(FLEXIBLE by default, or TRAMWAY; any system with an anchorageCode).")
     @GetMapping("/proposals")
     public ResponseEntity<List<WireRunProposal>> propose(@RequestParam Long trackId,
-                                                         @RequestParam(required = false) String anchorageCode) {
-        return ResponseEntity.ok(wireRunService.propose(trackId, anchorageCode));
+                                                         @RequestParam(required = false) String anchorageCode,
+                                                         @RequestParam(required = false) WireSystem system) {
+        return ResponseEntity.ok(wireRunService.propose(trackId, anchorageCode, system));
     }
 
     @Operation(summary = "Delete wire run", description = "409 when progress has been recorded on it: disable it instead.")

@@ -194,5 +194,20 @@ de otro sistema se rechaza (400). El sistema de un tramo se cambia mientras no t
 su banda, y no pintan el vano.
 
 Las actividades son las básicas (del MQT de la Linha Rubi, tomo 11): no se siguen los cables menores, las
-protecciones ni la obra civil. La propuesta de cantones desde los anclajes es de catenaria flexible: los tramos de
-rígida, de feeder y de retorno se dan de alta a mano.
+protecciones ni la obra civil. La propuesta de cantones vale también para una vía de metro (`WireRunPlanner.planTrack`, sacado del caderno de la
+Linha Rubi):
+
+- La vía se parte donde cambia el sistema: un perfil es de rígida si lo dice su tipo de soporte (`OCR…`); el que no
+  dice ninguno (`work_element.support_type_code` nulo) es del sistema del anterior, y no parte un tramo.
+- **Un cantón de rígida va de un solape al siguiente** (el seccionamiento `OVERLAP` del perfil), sin emparejar nada
+  porque el carril conductor no se compensa; el primero y el último llegan a los extremos del tramo, que es donde
+  está la transición. No tiene longitud máxima. Se propone con `system: RIGID`.
+- **Un tramo con poste** sale de sus anclajes de sustentador e hilo de contacto, como siempre (`An1CW`, `An2CW`: los
+  de una tranviaria también), y además llega hasta la rígida que tenga al lado: de la transición al primer solape y
+  del último a la otra. Sin anclajes, uno de punta a punta. Si es flexible o tranviaria no lo dicen los perfiles
+  (los tipos de soporte se mezclan en un mismo cantón): lo dice quien pide la propuesta, con `system` (`FLEXIBLE`
+  por defecto, o `TRAMWAY`).
+- Con `anchorageCode`, lo de antes, de punta a punta de la vía y del `system` que se pida (`FEEDER`, `RETURN`).
+- Una vía sin ningún soporte de rígida se propone exactamente como antes.
+
+Un cantón propuesto «ya existe» si hay uno con sus mismos kp **y su mismo sistema**.

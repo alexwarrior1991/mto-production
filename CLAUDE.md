@@ -79,7 +79,11 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   aplicabilidad nueva va a los dos, y a `docs/02-domain-model.md`.
 - **La propuesta de cantones sigue el diseño del OCS** (`WireRunPlanner`): delimitan un cantón los anclajes de
   sustentador e hilo de contacto, dos consecutivos se solapan (los anclajes van de dos en dos, a menos de
-  300 m) y ninguno pasa de 1.400 m (se propone con su `warning`). Es una propuesta: nunca guarda nada.
+  300 m) y ninguno pasa de 1.400 m (se propone con su `warning`). Es una propuesta: nunca guarda nada. En una vía
+  con catenaria rígida (`planTrack`) se parte por sistema: la rígida va de solape a solape (`OVERLAP`) hasta la
+  transición, sin longitud máxima, y la dicen sus soportes; lo que va con poste sale de sus anclajes y llega hasta la
+  rígida, y es flexible o tranviaria según el `system` que se pida. Un perfil sin tipo de soporte
+  (`support_type_code`, `V14`) es del sistema del anterior. Sin rígida, la propuesta es la de siempre.
 - **El `code`, el `scope`, la `applicability` y la `stage` de una actividad no cambian nunca** (`updatable = false`): lo
   ya registrado se mide con ellos. Por la API solo cambian su nombre, su orden, su peso y si está activa.
 - **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
