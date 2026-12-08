@@ -78,11 +78,11 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
             insert into work_element (
                 type, source_entity_id, code, track_id, execution_package_id, station_id, kp, order_in_track,
                 has_foundation, has_anchorage, has_portal, foundation_code, pole_type_code, portal_code,
-                anchorage_codes, sectioning_codes, profile_status, rigid, enabled, source_sequence_number
+                anchorage_codes, sectioning_codes, profile_status, rigid, support_type_code, enabled, source_sequence_number
             ) values (
                 'PROFILE', :id, :code, :trackId, :executionPackageId, :stationId, :kp, :orderInTrack,
                 :hasFoundation, :hasAnchorage, :hasPortal, :foundationCode, :poleTypeCode, :portalCode,
-                :anchorageCodes, :sectioningCodes, :profileStatus, :rigid, :enabled, :sequenceNumber
+                :anchorageCodes, :sectioningCodes, :profileStatus, :rigid, :supportTypeCode, :enabled, :sequenceNumber
             ) on conflict (type, source_entity_id) do update
                set code = excluded.code,
                    track_id = excluded.track_id,
@@ -100,6 +100,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
                    sectioning_codes = excluded.sectioning_codes,
                    profile_status = excluded.profile_status,
                    rigid = excluded.rigid,
+                   support_type_code = excluded.support_type_code,
                    enabled = excluded.enabled,
                    source_sequence_number = coalesce(excluded.source_sequence_number, work_element.source_sequence_number),
                    updated_at = now()
@@ -122,6 +123,7 @@ public interface WorkElementRepository extends JpaRepository<WorkElement, UUID>,
             @Param("sectioningCodes") String sectioningCodes,
             @Param("profileStatus") String profileStatus,
             @Param("rigid") boolean rigid,
+            @Param("supportTypeCode") String supportTypeCode,
             @Param("enabled") boolean enabled,
             @Param("sequenceNumber") Long sequenceNumber
     );

@@ -195,6 +195,57 @@ class DomainModelTest {
         return new BigDecimal[]{new BigDecimal(from), new BigDecimal(to)};
     }
 
+    /**
+     * Una via de metro como la Linha Rubi: rigida de solape a solape hasta la transicion, despues postes con sus
+     * anclajes de hilo de contacto de dos en dos, y otra vez rigida.
+     */
+    @Test
+    void aMetroTrackIsPlannedByStretchesOfRigidAndOfPoles() {
+        List<PlannedRun> runs = WireRunPlanner.planTrack(List.of(
+                support("R1", "-2.84", true, false, false), support("R2", "197.86", true, false, true),
+                // Sin tipo de soporte, en medio de la rigida: es del sistema del anterior y no la parte.
+                support("R?", "300", null, false, false),
+                support("R3", "384.06", true, false, true), support("R4", "1110", true, false, false),
+                support("P1", "1120.2", false, false, false),
+                support("P2", "1433.56", false, true, false), support("P3", "1453.56", false, true, false),
+                support("P4", "1513.56", false, true, false), support("P5", "1533.56", false, true, false),
+                support("P6", "2000", false, true, false), support("P7", "2020", false, true, false),
+                support("P8", "4070.5", false, false, false),
+                support("R5", "4080.9", true, false, false), support("R6", "4174.9", true, false, true),
+                support("R7", "4563.41", true, false, false),
+                support("X", null, true, false, true)));
+
+        assertEquals(List.of(
+                "C-01 R1>R2 rigid", "C-02 R2>R3 rigid", "C-03 R3>R4 rigid",
+                // De la transicion al segundo anclaje del primer solape; entre solapes, como siempre; y hasta la otra transicion.
+                "C-04 P1>P3 poles", "C-05 P4>P7 poles", "C-06 P6>P8 poles",
+                "C-07 R5>R6 rigid", "C-08 R6>R7 rigid"),
+                runs.stream().map(run -> run.code() + " " + run.startProfile() + ">" + run.endProfile() + (run.rigid() ? " rigid" : " poles")).toList());
+        assertEquals(0, new BigDecimal("200.70").compareTo(runs.getFirst().lengthM()));
+        assertNull(runs.get(2).warning(), "A rigid run is not tensioned: no maximum length");
+        assertEquals(WireRunPlanner.TOO_LONG, runs.get(5).warning(), "A tensioned one is, also next to a rigid stretch");
+
+        // Un tramo con poste sin anclajes, entre dos de rigida: uno de punta a punta.
+        List<PlannedRun> bare = WireRunPlanner.planTrack(List.of(support("R1", "0", true, false, false), support("R2", "100", true, false, false),
+                support("P1", "110", false, false, false), support("P2", "300", false, false, false), support("R3", "310", true, false, false)));
+        assertEquals(List.of("R1>R2", "P1>P2"), bare.stream().map(run -> run.startProfile() + ">" + run.endProfile()).toList(),
+                "And a rigid support alone gives no run");
+
+        // Sin ningun soporte de rigida, lo de siempre: solo entre anclajes.
+        List<PlannedRun> railway = WireRunPlanner.planTrack(List.of(support("A", "0", false, true, false), support("B", "500", null, false, true),
+                support("C", "1000", false, true, false)));
+        assertEquals(WireRunPlanner.plan(List.of(anchor("A", "0"), anchor("C", "1000"))), railway);
+        assertTrue(WireRunPlanner.planTrack(List.of()).isEmpty());
+
+        assertTrue(WireRunPlanner.isOverlap("S/A, OVERLAP"));
+        assertTrue(WireRunPlanner.isOverlap("a|overlap"));
+        assertTrue(!WireRunPlanner.isOverlap("S/A") && !WireRunPlanner.isOverlap(null));
+    }
+
+    private static WireRunPlanner.Support support(String code, String kp, Boolean rigid, boolean anchor, boolean overlap) {
+        return new WireRunPlanner.Support(code, kp == null ? null : new BigDecimal(kp), rigid, anchor, overlap);
+    }
+
     private static AnchorPoint anchor(String code, String kp) {
         return new AnchorPoint(code, new BigDecimal(kp));
     }

@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.application.service.impl;
 
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElement;
 import com.alejandro.mtoproduction.application.dto.audit.EntityRevisionResponse;
 import com.alejandro.mtoproduction.application.dto.common.MergePatch;
 import com.alejandro.mtoproduction.application.dto.common.PageResponse;
@@ -133,21 +134,42 @@ class WireRunServiceImpl implements WireRunService {
 
     @Override
     @Transactional(readOnly = true)
-    public List<WireRunProposal> propose(Long trackId, String anchorageCode) {
+    public List<WireRunProposal> propose(Long trackId, String anchorageCode, WireSystem system) {
         String wanted = anchorageCode == null || anchorageCode.isBlank() ? null : anchorageCode.trim().toLowerCase(Locale.ROOT);
-        List<WireRunPlanner.AnchorPoint> anchors = elementRepository.findEnabledOfTrack(trackId, WorkElementType.PROFILE).stream()
-                // Sin codigo, los anclajes de sustentador e hilo de contacto, que son los que delimitan un canton; con
-                // el, los perfiles que lo llevan (AnFW, por ejemplo, para los tramos de feeder).
-                .filter(profile -> wanted == null ? WireRunPlanner.isCatenaryTermination(profile.getAnchorageCodes())
-                        : profile.getAnchorageCodes() != null && profile.getAnchorageCodes().toLowerCase(Locale.ROOT).contains(wanted))
-                .map(profile -> new WireRunPlanner.AnchorPoint(profile.getCode(), profile.getKp()))
-                .toList();
+        WireSystem others = system == null ? WireSystem.FLEXIBLE : system;
+        List<WorkElement> profiles = elementRepository.findEnabledOfTrack(trackId, WorkElementType.PROFILE);
+        List<WireRunPlanner.PlannedRun> planned;
+        if (wanted != null) {
+            // Con un codigo, los perfiles que lo llevan (AnFW, por ejemplo, para los tramos de feeder), de punta a
+            // punta de la via y del sistema que se diga.
+            planned = WireRunPlanner.plan(profiles.stream()
+                    .filter(profile -> profile.getAnchorageCodes() != null && profile.getAnchorageCodes().toLowerCase(Locale.ROOT).contains(wanted))
+                    .map(profile -> new WireRunPlanner.AnchorPoint(profile.getCode(), profile.getKp()))
+                    .toList());
+        } else {
+            if (others != WireSystem.FLEXIBLE && others != WireSystem.TRAMWAY) {
+                throw new ValidationException("Without an anchorage code the proposal is of the catenary: system must be FLEXIBLE or TRAMWAY");
+            }
+            // Sin codigo, la catenaria: los tramos de rigida, de solape a solape; los demas, entre sus anclajes de
+            // sustentador e hilo de contacto. Un perfil que no dice su tipo de soporte es del sistema del anterior.
+            planned = WireRunPlanner.planTrack(profiles.stream()
+                    .map(profile -> new WireRunPlanner.Support(profile.getCode(), profile.getKp(),
+                            profile.isRigid() ? Boolean.TRUE : profile.getSupportTypeCode() == null ? null : Boolean.FALSE,
+                            WireRunPlanner.isCatenaryTermination(profile.getAnchorageCodes()),
+                            WireRunPlanner.isOverlap(profile.getSectioningCodes())))
+                    .toList());
+        }
         List<WireRun> existing = repository.findByTrackIdOrderByStartKpAscIdAsc(trackId);
-        return WireRunPlanner.plan(anchors).stream()
-                .map(planned -> new WireRunProposal(planned.code(), trackId, planned.startKp(), planned.endKp(), planned.lengthM(),
-                        planned.startProfile(), planned.endProfile(),
-                        existing.stream().anyMatch(run -> run.getStartKp().compareTo(planned.startKp()) == 0
-                                && run.getEndKp().compareTo(planned.endKp()) == 0), planned.warning()))
+        return planned.stream()
+                .map(run -> {
+                    WireSystem own = run.rigid() ? WireSystem.RIGID : others;
+                    return new WireRunProposal(run.code(), trackId, run.startKp(), run.endKp(), run.lengthM(), run.startProfile(),
+                            run.endProfile(),
+                            // Ya existe el de esos kp y ese sistema: un feeder puede ir entre los mismos que su catenaria.
+                            existing.stream().anyMatch(saved -> saved.getStartKp().compareTo(run.startKp()) == 0
+                                    && saved.getEndKp().compareTo(run.endKp()) == 0 && saved.getSystem() == own),
+                            run.warning(), own);
+                })
                 .toList();
     }
 

@@ -737,6 +737,47 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertTrue(wireRuns.propose(randomId(), null).isEmpty(), "A track nobody knows");
     }
 
+    /**
+     * En una via de metro la propuesta sale por sistemas: la rigida, de solape a solape, la dicen sus soportes; lo
+     * que va con poste, de sus anclajes, y es flexible o tranviaria segun se pida.
+     */
+    @Test
+    void theWireRunsOfAMetroTrackAreProposedForEachCatenarySystem() {
+        long track = randomId();
+        Map<String, Object> rigid = Map.of("supportType", Map.of("id", 9, "code", "OCR SUPPORT"));
+        Map<String, Object> rigidOverlap = Map.of("supportType", Map.of("id", 9, "code", "OCR SUPPORT"),
+                "sectionings", List.of(Map.of("id", 1, "code", "S/A"), Map.of("id", 2, "code", "OVERLAP")));
+        Map<String, Object> pole = Map.of("supportType", Map.of("id", 3, "code", "FLEXIBLE"));
+        Map<String, Object> anchored = Map.of("supportType", Map.of("id", 4, "code", "DOUBLE CANTILEVER"),
+                "anchorages", List.of(Map.of("id", 5, "code", "An1CW")));
+        handle(CONFIGURATION, profile(randomId(), "R-1", track, 9L, "0", 1, rigid), null);
+        handle(CONFIGURATION, profile(randomId(), "R-2", track, 9L, "200", 2, rigidOverlap), null);
+        // Sin tipo de soporte: no parte el tramo de rigida.
+        handle(CONFIGURATION, profile(randomId(), "R-X", track, 9L, "300", 3, Map.of()), null);
+        handle(CONFIGURATION, profile(randomId(), "R-3", track, 9L, "450", 4, rigid), null);
+        handle(CONFIGURATION, profile(randomId(), "P-1", track, 9L, "460", 5, pole), null);
+        handle(CONFIGURATION, profile(randomId(), "P-2", track, 9L, "800", 6, anchored), null);
+        handle(CONFIGURATION, profile(randomId(), "P-3", track, 9L, "1500", 7, anchored), null);
+
+        List<WireRunProposal> proposed = wireRuns.propose(track, null, null);
+        assertEquals(List.of("C-01 R-1>R-2 RIGID", "C-02 R-2>R-3 RIGID", "C-03 P-1>P-2 FLEXIBLE", "C-04 P-2>P-3 FLEXIBLE"),
+                proposed.stream().map(run -> run.code() + " " + run.startProfile() + ">" + run.endProfile() + " " + run.system()).toList());
+        assertEquals(List.of(WireSystem.RIGID, WireSystem.RIGID, WireSystem.TRAMWAY, WireSystem.TRAMWAY),
+                wireRuns.propose(track, null, WireSystem.TRAMWAY).stream().map(WireRunProposal::system).toList(),
+                "The rigid ones are rigid whatever is asked for the rest");
+        assertThrows(ValidationException.class, () -> wireRuns.propose(track, null, WireSystem.FEEDER),
+                "Without an anchorage code the proposal is of the catenary");
+        assertEquals(List.of(WireSystem.FEEDER), wireRuns.propose(track, "An1CW", WireSystem.FEEDER).stream().map(WireRunProposal::system).toList(),
+                "With a code, the system asked for, from end to end of the track");
+
+        // Ya existe el de esos kp y ese sistema; uno de otro sistema entre los mismos kp no lo tapa.
+        WireRunProposal first = proposed.getFirst();
+        wireRuns.create(new WireRunRequest("F-01", track, first.startKp(), first.endKp(), null, null, WireSystem.FEEDER));
+        assertFalse(wireRuns.propose(track, null, null).getFirst().exists());
+        wireRuns.create(new WireRunRequest(first.code(), track, first.startKp(), first.endKp(), null, null, first.system()));
+        assertEquals(List.of(true, false, false, false), wireRuns.propose(track, null, null).stream().map(WireRunProposal::exists).toList());
+    }
+
     // ------------------------------------------------------------------------------------------------
     // Los partes diarios y el avance
     // ------------------------------------------------------------------------------------------------
