@@ -122,13 +122,45 @@ reservas: se apunta lo que se gastó.
   veces. El proyecto se guarda en la línea en cuanto se encuentra, y **sin él no se pide la salida**: el
   cuerpo tiene que ser el mismo en cada reintento, y una salida sin proyecto repetida después con él sería otra
   petición con la misma clave (409 `IDEM-001` del almacén, con el material quizá ya fuera). `mto-stock` crea
-  ese proyecto al recibir el paquete; mientras no lo tenga, la línea espera (`FAILED`, con su motivo).
+  ese proyecto al recibir el paquete; mientras no lo tenga, la línea espera `PENDING`, con su motivo: seguro
+  que no salió, y se puede quitar. El proyecto se busca una vez por pasada, no una por línea.
+- **Una línea queda en duda antes de que su salida viaje.** Justo antes de pedirla, con su parte bloqueado,
+  la línea se marca `FAILED` con su proyecto, y la respuesta del almacén sustituye la marca. Así una salida
+  que pudo viajar nunca se queda sin su línea, pase lo que pase entre medias: el plazo, el parte devuelto a
+  borrador, el proceso que muere. `FAILED` es solo eso, «pudo salir»: lo que seguro no viajó sigue o vuelve a
+  `PENDING` (y se puede quitar): sin proyecto todavía, no empezada al cumplirse el plazo, o una petición que no
+  salió de este servicio (`StockNotCalledException`: el circuito abierto que ni llamó, Keycloak que no dio el
+  token, o sin conexión con `mto-stock`: rechazada, sin abrirse en su plazo, un host que no se resuelve). Un
+  plazo de lectura, una conexión cortada a medias o un 5xx no lo aseguran: `FAILED`. Para el circuito `stock`
+  todos son una caída, viajaran o no.
+- **Dos conversaciones sobre la misma línea no se pisan.** El botón de sincronizar y la vuelta programada
+  pueden pedir la misma línea a la vez (con la misma clave: el almacén la saca una vez). Cada marca sube la
+  `version` de la línea, y lo que una conversación tenga que apuntar que no sea «salió» (un rechazo, «no
+  viajó») solo se apunta si la línea sigue como la dejó su propia marca: si otra la marcó después, su salida
+  puede estar en el aire, y la línea sigue en duda hasta que esa conteste.
+- **Caso residual: un borrador del que sale material.** Si la salida se pidió y quedó sin respuesta (un plazo
+  de lectura, la conexión cortada) y el supervisor rechaza el parte, la línea está en duda en un borrador. A
+  `mto-stock` no se le puede preguntar por una salida, solo repetirla con su clave: la vuelta la repite, y si
+  la primera no había llegado, es entonces cuando el material sale, con el parte en borrador. Es el precio de
+  no dejar nunca una salida hecha sin su línea; la línea queda `SYNCED` y no se quita, y si el parte no se
+  vuelve a enviar, el material se devuelve con un ajuste en Almacén. Lo que seguro no viajó (arriba) no entra
+  aquí: sigue `PENDING` y la vuelta no lo pide en un borrador.
 - **El almacén nunca falla el parte.** Las salidas se piden después de confirmar el envío, fuera de su
   transacción: si `mto-stock` no contesta la línea queda `FAILED`, y si dice que no, `REJECTED` con su código
   y su motivo. Al enviar, la pasada para en la primera línea que el almacén no contesta (las demás siguen
-  `PENDING`): esperar a cada una pasaría del tiempo que el gateway da a la petición. Se reintenta con `sync`,
-  dentro del ámbito de quien escribe. Con `app.stock.enabled=false`
-  las líneas se quedan `PENDING`.
+  `PENDING`), y toda ella tiene un plazo (`app.stock.sync.deadline`, 10 s, por debajo de los 15 s del
+  gateway): cumplido, la línea que estaba en el aire queda `FAILED` (sin respuesta: su salida pudo llegar), las
+  que no se llegaron a pedir siguen `PENDING` y la petición responde. El almacén se llama en otro hilo, y solo
+  el de la petición escribe en la base. Con `app.stock.enabled=false` las líneas se quedan `PENDING`.
+- **Lo que no salió se reintenta solo.** Cada 5 minutos (`app.stock.sync-retry.*`) una vuelta pide la salida
+  de las líneas `FAILED` o `PENDING` de partes enviados o aprobados, con la clave de su línea y el mismo
+  cuerpo: lo que el almacén ya hubiera hecho no se hace dos veces (mientras recuerde la clave, 30 días). Las
+  `FAILED` (en duda) se confirman también en un parte devuelto a borrador: ya se pidieron, y sin eso nadie
+  las liquidaría antes de que el almacén olvide su clave; las `PENDING` de un borrador no se piden. Para
+  en la primera que el almacén no contesta y la vuelta siguiente empieza por la de después; deja en paz lo
+  cambiado en el último minuto (un parte recién enviado tiene su propia pasada), y con varias réplicas corre
+  en una sola (`SessionAdvisoryLock`, un cerrojo de aviso de sesión de PostgreSQL). Una `REJECTED` no se
+  reintenta sola: el almacén dijo que no. A mano se reintenta con `sync`, dentro del ámbito de quien escribe.
 - Lo que ya salió (`SYNCED`) no cambia ni se quita, tampoco en un parte devuelto a borrador: el material
   salió del almacén. Tampoco se quita la que se quedó sin respuesta (`FAILED`): su salida pudo llegar, y solo
   su clave lo confirma. Se quitan la que aún no se pidió y la que el almacén rechazó. Un borrador con una línea

@@ -1,16 +1,24 @@
 package com.alejandro.mtoproduction.infrastructure.stock;
 
+import com.alejandro.mtoproduction.application.exception.StockNotCalledException;
 import com.alejandro.mtoproduction.application.exception.StockRejectedException;
 import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
 import com.alejandro.mtoproduction.application.service.StockClient;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cloud.client.circuitbreaker.CircuitBreaker;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+import java.net.http.HttpConnectTimeoutException;
+import java.nio.channels.UnresolvedAddressException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,7 +34,10 @@ import java.util.function.Supplier;
  *
  * <p>Un fallo llega de una de dos maneras. Si stock respondio que no -sin existencias, un material o un
  * almacen retirado- es {@link StockRejectedException}, con su codigo y su mensaje. Todo lo demas -red, tiempo
- * agotado, 5xx, la cuenta de servicio rechazada- es {@link StockUnavailableException}.</p>
+ * agotado, 5xx, la cuenta de servicio rechazada, el circuito abierto- es {@link StockUnavailableException}
+ * (con el circuito abierto, {@link StockNotCalledException}: ni se llamo).</p>
+ *
+ * <p>Toda llamada pasa por el circuito {@code stock}, que solo cuenta las caidas: un rechazo no lo abre.</p>
  */
 public class RestClientStockClient implements StockClient {
 
@@ -41,9 +52,11 @@ public class RestClientStockClient implements StockClient {
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 
     private final RestClient restClient;
+    private final CircuitBreaker circuitBreaker;
 
-    public RestClientStockClient(RestClient restClient) {
+    public RestClientStockClient(RestClient restClient, CircuitBreaker circuitBreaker) {
         this.restClient = restClient;
+        this.circuitBreaker = circuitBreaker;
     }
 
     @Override
@@ -123,7 +136,9 @@ public class RestClientStockClient implements StockClient {
 
     private <T> T call(String operation, Supplier<T> action) {
         try {
-            return action.get();
+            return circuitBreaker.run(action, throwable -> {
+                throw translate(operation, throwable);
+            });
         } catch (StockUnavailableException | StockRejectedException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -132,6 +147,9 @@ public class RestClientStockClient implements StockClient {
     }
 
     private static RuntimeException translate(String operation, Throwable throwable) {
+        if (throwable instanceof StockUnavailableException || throwable instanceof StockRejectedException) {
+            return (RuntimeException) throwable;
+        }
         if (throwable instanceof RestClientResponseException response) {
             int status = response.getStatusCode().value();
             String body = response.getResponseBodyAsString();
@@ -146,8 +164,34 @@ public class RestClientStockClient implements StockClient {
             LOGGER.warn("mto-stock failed '{}': status={}, body={}", operation, status, body);
             return new StockUnavailableException("mto-stock answered " + status + " to '" + operation + "'", response);
         }
+        if (throwable instanceof CallNotPermittedException) {
+            LOGGER.warn("mto-stock call '{}' not made: the circuit is open", operation);
+            return new StockNotCalledException("mto-stock was not called for '" + operation + "': its circuit is open", throwable);
+        }
+        if (neverLeft(throwable)) {
+            LOGGER.warn("mto-stock call '{}' not made: {}", operation, throwable.toString());
+            return new StockNotCalledException("mto-stock was not called for '" + operation + "': " + throwable.getMessage(), throwable);
+        }
         LOGGER.warn("mto-stock call '{}' failed: {}", operation, throwable.toString());
         return new StockUnavailableException("mto-stock is unavailable for '" + operation + "': " + throwable.getMessage(), throwable);
+    }
+
+    /**
+     * Si el fallo dice que la peticion seguro no salio de este proceso: no hubo token (cualquier fallo al pedirlo
+     * a Keycloak), o no hubo conexion con mto-stock (rechazada, sin abrirse en su plazo, o un host que no se
+     * resuelve). Un plazo de lectura, una conexion cortada o un 5xx no lo dicen: la peticion pudo llegar.
+     * Para el circuito siguen siendo una caida: esto solo decide si la linea queda en duda.
+     */
+    static boolean neverLeft(Throwable throwable) {
+        Set<Throwable> seen = new java.util.HashSet<>();
+        for (Throwable cause = throwable; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof OAuth2AuthorizationException || cause instanceof ConnectException
+                    || cause instanceof HttpConnectTimeoutException || cause instanceof UnknownHostException
+                    || cause instanceof UnresolvedAddressException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** El cuerpo de error de mto-stock, o null si no se puede leer (un proxy, un cuerpo vacio...). */

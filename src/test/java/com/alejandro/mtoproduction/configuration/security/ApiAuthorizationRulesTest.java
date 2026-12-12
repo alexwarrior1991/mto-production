@@ -9,6 +9,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.security.core.authority.AuthorityUtils;
 import org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.JwtRequestPostProcessor;
 import org.springframework.test.context.TestPropertySource;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -27,6 +28,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -163,9 +165,29 @@ class ApiAuthorizationRulesTest {
         return jwt().authorities(AuthorityUtils.createAuthorityList(authorities));
     }
 
+    /**
+     * El pool no da una conexion dentro de {@code spring.datasource.hikari.connection-timeout} (10 s, por
+     * debajo de los 15 s del gateway): Spring lo dice con {@code CannotCreateTransactionException}, y es un
+     * 503 {@code APP-503} con {@code Retry-After}, no el 500 {@code APP-500} del cajon de sastre.
+     */
+    @Test
+    void aRequestThatGetsNoDatabaseConnectionInTimeIs503WithRetryAfterAndNotA500() throws Exception {
+        mockMvc.perform(get(API + "/no-connection").with(withRoles(READ)))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
+                .andExpect(jsonPath("$.errorCode").value("APP-503"));
+    }
+
     @RestController
     @RequestMapping(SecurityConfiguration.API)
     static class Probes {
+
+        /** Lo que lanza Spring cuando Hikari no da una conexion a tiempo. */
+        @GetMapping("/no-connection")
+        String noConnection() {
+            throw new CannotCreateTransactionException("Could not open JPA EntityManager for transaction",
+                    new java.sql.SQLTransientConnectionException("HikariPool-1 - Connection is not available, request timed out after 10000ms"));
+        }
 
         @GetMapping({"/progress", "/progress/tracks", "/progress/teams", "/tracks/{id}/progress", "/daily-reports",
                 "/daily-reports/{id}/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/{id}/revisions",

@@ -23,7 +23,9 @@
 - **Fase 4, material.** Las líneas de material de un parte (`material_usage`, `V6`) y su salida de
   `mto-stock` al enviarlo: idempotente por su línea, contra el proyecto `EP-<id>` del paquete, con la cuenta
   de servicio `mto-production-svc`. Un almacén que no contesta o dice que no deja la línea para reintentar
-  (`POST .../materials/{lineId}/sync`) y nunca deshace el envío del parte.
+  (`POST .../materials/{lineId}/sync`) y nunca deshace el envío del parte. Después: el envío no espera al
+  almacén más de 10 s, lo que no salió se reintenta solo cada 5 minutos, y las llamadas pasan por el circuito
+  `stock`.
 - **Fase 5, avisos.** `mto-production` es fuente de `mto-notification` (la categoría `PRODUCTION`, su cola
   `mto.notification.production.queue` y `ProductionSourceAdapter`): un parte enviado avisa a
   `mto-production-manager`, uno rechazado al jefe de su equipo, y un hito alcanzado a `mto-production-manager`,

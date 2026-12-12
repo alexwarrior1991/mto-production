@@ -28,4 +28,6 @@ ENV SPRING_PROFILES_ACTIVE=prod \
 EXPOSE 8080
 
 USER 1001
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar /app/app.jar"]
+# exec: java sustituye al shell y es el PID 1, asi que recibe el SIGTERM del orquestador y hace su parada
+# ordenada (graceful shutdown); detras de sh no le llegaba y el contenedor moria por SIGKILL al vencer el plazo.
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]
