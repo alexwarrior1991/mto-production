@@ -6,10 +6,19 @@ import com.alejandro.mtoproduction.application.service.StockClient.StockMaterial
 import com.alejandro.mtoproduction.configuration.security.KeycloakHttpProperties;
 import com.alejandro.mtoproduction.configuration.stock.StockClientConfiguration;
 import com.alejandro.mtoproduction.configuration.stock.StockProperties;
+import com.alejandro.mtoproduction.configuration.stock.StockCircuitBreakerExecutorConfiguration;
 import com.sun.net.httpserver.HttpServer;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry;
+import io.github.resilience4j.timelimiter.TimeLimiterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.support.DefaultListableBeanFactory;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.cloud.circuitbreaker.resilience4j.Resilience4JAutoConfiguration;
+import org.springframework.cloud.circuitbreaker.resilience4j.Resilience4JCircuitBreakerFactory;
+import org.springframework.cloud.client.circuitbreaker.CircuitBreakerFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -28,6 +37,7 @@ import java.math.BigDecimal;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
@@ -36,6 +46,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
@@ -51,7 +62,8 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 /**
  * El contrato con mto-stock, contra un servidor simulado: las rutas y los cuerpos que se mandan, lo que se
  * lee de sus respuestas, y como llega un fallo: un rechazo (un 4xx de negocio, con su codigo) o una caida
- * (todo lo demas).
+ * (todo lo demas), que es lo unico que cuenta para el circuito; y los plazos del cliente tal como lo arma su
+ * configuracion (el token, la llamada entera).
  */
 class StockClientTest {
 
@@ -62,12 +74,32 @@ class StockClientTest {
 
     private MockRestServiceServer server;
     private RestClientStockClient client;
+    private CircuitBreakerRegistry registry;
 
     @BeforeEach
     void setUp() {
         RestClient.Builder builder = RestClient.builder().baseUrl(STOCK);
         server = MockRestServiceServer.bindTo(builder).build();
-        client = new RestClientStockClient(builder.build());
+        // El circuito de produccion, tal como lo configura StockClientConfiguration, con umbrales bajos: dos
+        // fallos seguidos lo abren.
+        registry = CircuitBreakerRegistry.ofDefaults();
+        client = new RestClientStockClient(builder.build(), circuitFactory(registry, Duration.ofSeconds(5)).create("stock"));
+    }
+
+    private static Resilience4JCircuitBreakerFactory circuitFactory(CircuitBreakerRegistry registry, Duration timeout) {
+        Resilience4JCircuitBreakerFactory factory = new Resilience4JCircuitBreakerFactory(registry, TimeLimiterRegistry.ofDefaults(), null);
+        new StockClientConfiguration().stockCircuitBreakerCustomizer(properties(STOCK, Duration.ofSeconds(2), timeout)).customize(factory);
+        return factory;
+    }
+
+    private static StockProperties properties(String stockUrl, Duration readTimeout, Duration circuitTimeout) {
+        return new StockProperties(true, stockUrl, "mto-services", Duration.ofSeconds(2), readTimeout,
+                new StockProperties.CircuitBreaker(2, 2, 50, Duration.ofSeconds(30), circuitTimeout));
+    }
+
+    /** El estado del circuito que creo la primera llamada; pedirlo antes lo crearia con la configuracion por defecto. */
+    private CircuitBreaker.State circuit() {
+        return registry.find("stock").orElseThrow().getState();
     }
 
     /** Un material se lee con las claves que se copian en el parte; uno que no existe es vacio, no un fallo. */
@@ -136,6 +168,110 @@ class StockClientTest {
                 () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
         assertTrue(account.getMessage().contains("403"), account.getMessage());
         server.verify();
+    }
+
+    /** Tres rechazos seguidos con un circuito que abre con dos fallos: sigue cerrado, porque stock respondio. */
+    @Test
+    void aRejectionDoesNotCountForTheCircuit() {
+        String outputs = STOCK + "/api/v1/inventory/movements/outputs";
+        for (int times = 0; times < 3; times++) {
+            server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.CONFLICT).contentType(MediaType.APPLICATION_JSON)
+                    .body("{\"status\":409,\"errorCode\":\"STK-001\",\"message\":\"Not enough stock\"}"));
+        }
+        server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.CREATED));
+
+        for (int times = 0; times < 3; times++) {
+            assertThrows(StockRejectedException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        }
+
+        assertEquals(CircuitBreaker.State.CLOSED, circuit());
+        client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k");
+        server.verify();
+    }
+
+    /** Con el almacen caido el circuito abre, y la llamada siguiente falla al instante sin salir: es una caida mas. */
+    @Test
+    void anOpenCircuitFailsFastWithoutCallingStock() {
+        String outputs = STOCK + "/api/v1/inventory/movements/outputs";
+        server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.FORBIDDEN));
+
+        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        // 403 habla de la cuenta de servicio, no de la salida: es una caida y cuenta.
+        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        assertEquals(CircuitBreaker.State.OPEN, circuit());
+
+        // Tercera llamada: el servidor simulado no espera nada mas, asi que si llegara fallaria el test.
+        StockUnavailableException fastFailure = assertThrows(StockUnavailableException.class,
+                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        assertTrue(fastFailure.getMessage().contains("unavailable"), fastFailure.getMessage());
+        server.verify();
+    }
+
+    /**
+     * Con los hilos virtuales activos, la llamada a stock corre en un hilo virtual del circuito
+     * ({@code stock-circuit-N}); sin ellos, en el pool de plataforma que trae Spring Cloud CircuitBreaker. Con la
+     * autoconfiguracion real de Resilience4j, que es la que aplica los customizers a la fabrica.
+     */
+    @Test
+    void theStockCallRunsOnAVirtualThreadOnlyWithVirtualThreadsOn() {
+        Thread withVirtualThreads = threadOfAStockCall(true);
+        assertTrue(withVirtualThreads.isVirtual(), withVirtualThreads.getName());
+        assertTrue(withVirtualThreads.getName().startsWith("stock-circuit-"), withVirtualThreads.getName());
+
+        assertFalse(threadOfAStockCall(false).isVirtual());
+    }
+
+    private static Thread threadOfAStockCall(boolean virtualThreads) {
+        Thread[] thread = new Thread[1];
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(Resilience4JAutoConfiguration.class))
+                .withUserConfiguration(StockCircuitBreakerExecutorConfiguration.class)
+                .withBean(CircuitBreakerRegistry.class, CircuitBreakerRegistry::ofDefaults)
+                .withBean(TimeLimiterRegistry.class, TimeLimiterRegistry::ofDefaults)
+                .withPropertyValues("spring.threads.virtual.enabled=" + virtualThreads, "app.stock.enabled=true")
+                .run(context -> thread[0] = context.getBean(CircuitBreakerFactory.class).create("stock").run(Thread::currentThread));
+        return thread[0];
+    }
+
+    /**
+     * Un almacen que contesta a cuentagotas (las cabeceras, y luego un byte cada poco): el plazo de
+     * {@code app.stock.read-timeout} es de la respuesta ENTERA, no de cada lectura del socket. Con
+     * {@code SimpleClientHttpRequestFactory} cada byte renovaba el plazo y la llamada no se cortaba nunca.
+     */
+    @Test
+    void aStockThatAnswersByDripsIsCutByTheTotalTimeoutOfTheCall() throws Exception {
+        try (ServerSocket drip = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            Thread server = Thread.ofVirtual().start(() -> {
+                while (!drip.isClosed()) {
+                    try (Socket socket = drip.accept()) {
+                        socket.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                                + "Content-Length: 100000\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                        socket.getOutputStream().flush();
+                        while (true) {
+                            socket.getOutputStream().write(' ');
+                            socket.getOutputStream().flush();
+                            Thread.sleep(50);
+                        }
+                    } catch (Exception closed) {
+                        // El cliente corto, o el test termino.
+                    }
+                }
+            });
+            StockClientConfiguration configuration = new StockClientConfiguration();
+            DefaultListableBeanFactory none = new DefaultListableBeanFactory();
+            RestClient restClient = configuration.stockRestClient(RestClient.builder(),
+                    properties("http://127.0.0.1:" + drip.getLocalPort(), Duration.ofMillis(400), Duration.ofSeconds(30)),
+                    new KeycloakHttpProperties(Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1)),
+                    none.getBeanProvider(ClientRegistrationRepository.class), none.getBeanProvider(OAuth2AuthorizedClientService.class));
+            RestClientStockClient dripping = new RestClientStockClient(restClient,
+                    circuitFactory(CircuitBreakerRegistry.ofDefaults(), Duration.ofSeconds(30)).create("stock"));
+
+            assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> assertThrows(StockUnavailableException.class, () -> dripping.findMaterialById(MATERIAL)),
+                    "The timeout of a call is renewed by every byte");
+            server.interrupt();
+        }
     }
 
     /**
@@ -216,9 +352,10 @@ class StockClientTest {
         Duration timeout = Duration.ofMillis(300);
         StockClientConfiguration configuration = new StockClientConfiguration();
         return configuration.stockClient(configuration.stockRestClient(RestClient.builder(),
-                new StockProperties(true, stockUrl, "mto-services", Duration.ofSeconds(2), Duration.ofSeconds(2)),
+                properties(stockUrl, Duration.ofSeconds(2), Duration.ofSeconds(30)),
                 new KeycloakHttpProperties(timeout, timeout, timeout, timeout),
-                beans.getBeanProvider(ClientRegistrationRepository.class), beans.getBeanProvider(OAuth2AuthorizedClientService.class)));
+                beans.getBeanProvider(ClientRegistrationRepository.class), beans.getBeanProvider(OAuth2AuthorizedClientService.class)),
+                circuitFactory(CircuitBreakerRegistry.ofDefaults(), Duration.ofSeconds(30)));
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String json) throws java.io.IOException {

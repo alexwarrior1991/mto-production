@@ -5,6 +5,7 @@ import com.alejandro.mtoproduction.application.exception.StockUnavailableExcepti
 import com.alejandro.mtoproduction.application.service.StockClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.cloud.client.circuitbreaker.CircuitBreaker;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -26,7 +27,9 @@ import java.util.function.Supplier;
  *
  * <p>Un fallo llega de una de dos maneras. Si stock respondio que no -sin existencias, un material o un
  * almacen retirado- es {@link StockRejectedException}, con su codigo y su mensaje. Todo lo demas -red, tiempo
- * agotado, 5xx, la cuenta de servicio rechazada- es {@link StockUnavailableException}.</p>
+ * agotado, 5xx, la cuenta de servicio rechazada, el circuito abierto- es {@link StockUnavailableException}.</p>
+ *
+ * <p>Toda llamada pasa por el circuito {@code stock}, que solo cuenta las caidas: un rechazo no lo abre.</p>
  */
 public class RestClientStockClient implements StockClient {
 
@@ -41,9 +44,11 @@ public class RestClientStockClient implements StockClient {
     static final String IDEMPOTENCY_KEY = "Idempotency-Key";
 
     private final RestClient restClient;
+    private final CircuitBreaker circuitBreaker;
 
-    public RestClientStockClient(RestClient restClient) {
+    public RestClientStockClient(RestClient restClient, CircuitBreaker circuitBreaker) {
         this.restClient = restClient;
+        this.circuitBreaker = circuitBreaker;
     }
 
     @Override
@@ -123,7 +128,9 @@ public class RestClientStockClient implements StockClient {
 
     private <T> T call(String operation, Supplier<T> action) {
         try {
-            return action.get();
+            return circuitBreaker.run(action, throwable -> {
+                throw translate(operation, throwable);
+            });
         } catch (StockUnavailableException | StockRejectedException exception) {
             throw exception;
         } catch (RuntimeException exception) {
@@ -132,6 +139,9 @@ public class RestClientStockClient implements StockClient {
     }
 
     private static RuntimeException translate(String operation, Throwable throwable) {
+        if (throwable instanceof StockUnavailableException || throwable instanceof StockRejectedException) {
+            return (RuntimeException) throwable;
+        }
         if (throwable instanceof RestClientResponseException response) {
             int status = response.getStatusCode().value();
             String body = response.getResponseBodyAsString();
