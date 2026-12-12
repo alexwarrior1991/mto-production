@@ -23,10 +23,14 @@ spring:
   # escaso es este pool, no los hilos. El PostgreSQL de mto-platform es uno para todos los servicios
   # (max_connections 100 por defecto), asi que la suma de los pools de todas las instancias tiene que
   # quedar por debajo; la misma variable y el mismo valor que mto-maintenance y mto-stock.
-  # app.operations.max-active se elige con el a la vista.
+  # connection-timeout: lo que una peticion espera una conexion libre. Queda por debajo del read-timeout
+  # del gateway (15 s): con el valor por defecto (30 s), una peticion encolada en el pool seguia
+  # esperando, y confirmando, despues de que el gateway hubiera respondido 504. Pasado el plazo es un
+  # 503 APP-503 que el cliente si ve.
   datasource:
     hikari:
       maximum-pool-size: ${DATABASE_POOL_MAX_SIZE:10}
+      connection-timeout: ${DATABASE_POOL_CONNECTION_TIMEOUT:10000}
   # La API es un resource server: no emite tokens ni guarda usuarios, solo valida los que emite
   # Keycloak. El JWK Set se descarga de forma perezosa, con lo que un Keycloak que aun no responde
   # no impide arrancar.
@@ -155,8 +159,46 @@ app:
     base-url: ${MTO_STOCK_URL:http://localhost:8080}
     client-registration-id: mto-services
     connect-timeout: ${APP_STOCK_CONNECT_TIMEOUT:2s}
-    # Por debajo de los 15 s del gateway: enviar un parte espera a sus salidas.
+    # El plazo de la respuesta ENTERA de una llamada (el HttpClient de la JDK), no de cada lectura del
+    # socket: un almacen que contesta a cuentagotas tambien se corta.
     read-timeout: ${APP_STOCK_READ_TIMEOUT:8s}
+    # Aislamiento de fallos, con los nombres y los valores de mto-maintenance: con el circuito abierto las
+    # llamadas fallan al instante y la linea de material queda FAILED, para la vuelta programada o un /sync.
+    # Un rechazo del almacen (un 4xx de negocio) no cuenta. timeout cubre la llamada con su token. Se
+    # configura aqui y no en resilience4j.* porque el starter de Spring Cloud CircuitBreaker no lee esas
+    # propiedades.
+    circuit-breaker:
+      sliding-window-size: ${APP_STOCK_CB_SLIDING_WINDOW_SIZE:10}
+      minimum-number-of-calls: ${APP_STOCK_CB_MINIMUM_NUMBER_OF_CALLS:5}
+      failure-rate-threshold: ${APP_STOCK_CB_FAILURE_RATE_THRESHOLD:50}
+      wait-duration-in-open-state: ${APP_STOCK_CB_WAIT_DURATION_IN_OPEN_STATE:30s}
+      timeout: ${APP_STOCK_CB_TIMEOUT:10s}
+    # Enviar un parte (y sincronizar una linea) habla con el almacen por sus lineas, una detras de otra, en
+    # otro hilo y con un plazo para todas, contado con el proyecto del paquete incluido. Cumplido, la linea
+    # que estaba en el aire queda FAILED (sin respuesta), las que no se llegaron a pedir siguen PENDING y la
+    # peticion responde. Queda por debajo del read-timeout del gateway (15 s), con margen para las
+    # transacciones: mas, y el gateway responderia 504 con el parte ya enviado.
+    sync:
+      deadline: ${APP_STOCK_SYNC_DEADLINE:10s}
+    # Reintento automatico de las lineas de material de partes enviados o aprobados que aun no han salido
+    # (FAILED: stock no contesto; PENDING: no se llego a pedir). Cada salida va con la clave de idempotencia
+    # de su linea, asi que repetirla no saca el material dos veces, mientras mto-stock la recuerde
+    # (app.idempotency.retention alli, 30 dias). Cada vuelta para en la primera linea a la que stock sigue
+    # sin contestar. Con varias replicas la vuelta corre en una (un cerrojo de aviso de sesion de
+    # PostgreSQL); las demas se la saltan. Con enabled=false esas lineas esperan a un /sync a mano.
+    sync-retry:
+      enabled: ${APP_STOCK_SYNC_RETRY_ENABLED:true}
+      interval: ${APP_STOCK_SYNC_RETRY_INTERVAL:PT5M}
+  # Los plazos de las dos llamadas a Keycloak que hace Spring Security por su cuenta. El endpoint de token
+  # de la cuenta de servicio no tenia ninguno (un Keycloak que acepta y no contesta colgaba a quien enviaba
+  # un parte); el JWK Set con el que se validan los JWT tenia 30 s + 30 s, el doble de lo que espera el
+  # gateway.
+  keycloak:
+    http:
+      token-connect-timeout: ${KEYCLOAK_TOKEN_CONNECT_TIMEOUT:2s}
+      token-read-timeout: ${KEYCLOAK_TOKEN_READ_TIMEOUT:5s}
+      jwk-set-connect-timeout: ${KEYCLOAK_JWK_SET_CONNECT_TIMEOUT:2s}
+      jwk-set-read-timeout: ${KEYCLOAK_JWK_SET_READ_TIMEOUT:3s}
   security:
     client-id: ${KEYCLOAK_CLIENT_ID:mto-production-api}
     principal-claim: preferred_username

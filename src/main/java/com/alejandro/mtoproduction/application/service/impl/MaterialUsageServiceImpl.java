@@ -4,12 +4,14 @@ import com.alejandro.mtoproduction.application.dto.material.MaterialUsageRequest
 import com.alejandro.mtoproduction.application.dto.material.MaterialUsageResponse;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
 import com.alejandro.mtoproduction.application.exception.ReportRuleException;
+import com.alejandro.mtoproduction.application.exception.StockNotCalledException;
 import com.alejandro.mtoproduction.application.exception.StockRejectedException;
 import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
 import com.alejandro.mtoproduction.application.exception.ValidationException;
 import com.alejandro.mtoproduction.application.service.MaterialUsageService;
 import com.alejandro.mtoproduction.application.service.StockClient;
 import com.alejandro.mtoproduction.application.service.StockClient.StockMaterial;
+import com.alejandro.mtoproduction.configuration.stock.StockSyncProperties;
 import com.alejandro.mtoproduction.domain.model.ReportRules;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReport;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.MaterialSyncStatus;
@@ -26,9 +28,18 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Las lineas de material de un parte.
@@ -38,6 +49,10 @@ import java.util.UUID;
  * salida y apuntar como fue. La clave de idempotencia es la propia linea, asi que dos intentos a la vez, o
  * uno repetido tras perder la respuesta, no sacan el material dos veces. Por eso este servicio no es
  * {@code @Transactional}.</p>
+ *
+ * <p><b>Ni se le espera mas que {@code app.stock.sync.deadline}</b> (10 s, bajo los 15 s del gateway): la
+ * conversacion corre en otro hilo y el de la peticion la espera hasta ahi. Lo que se
+ * quede sin salir lo recoge la vuelta programada ({@link StockSyncRetryServiceImpl}).</p>
  */
 @Service
 class MaterialUsageServiceImpl implements MaterialUsageService {
@@ -55,9 +70,14 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
     private final EntityManager entityManager;
     private final TransactionTemplate transaction;
     private final TransactionTemplate readOnly;
+    /** Un hilo virtual por conversacion con el almacen: quien la espera puede dejar de esperarla. */
+    private final ExecutorService conversations = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("stock-sync-", 0).factory());
+    private volatile Duration deadline;
 
     MaterialUsageServiceImpl(DailyReportRepository reportRepository, MaterialUsageRepository repository, ProductionScope scope,
-                             StockClient stock, Clock clock, EntityManager entityManager, PlatformTransactionManager transactionManager) {
+                             StockClient stock, Clock clock, EntityManager entityManager, PlatformTransactionManager transactionManager,
+                             StockSyncProperties syncProperties) {
+        this.deadline = syncProperties.deadline();
         this.reportRepository = reportRepository;
         this.repository = repository;
         this.scope = scope;
@@ -69,8 +89,17 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
         this.readOnly.setReadOnly(true);
     }
 
+    /** El plazo de la conversacion con el almacen ({@code app.stock.sync.deadline}); los tests lo acortan. */
+    void setDeadline(Duration deadline) {
+        this.deadline = deadline;
+    }
+
+    Duration getDeadline() {
+        return deadline;
+    }
+
     /** Lo que hace falta para pedir una salida, leido en su transaccion y usado fuera de ella. */
-    private record Pending(UUID lineId, UUID materialId, UUID warehouseId, BigDecimal quantity, String notes, String reportCode,
+    private record Pending(UUID reportId, UUID lineId, UUID materialId, UUID warehouseId, BigDecimal quantity, String notes, String reportCode,
                            Long executionPackageId, UUID stockProjectId) {
     }
 
@@ -125,90 +154,236 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
             return usage.getStockStatus().isSynced() ? null : pendingOf(report, usage);
         });
         if (pending != null) {
-            output(pending);
+            converse(List.of(pending), new HashMap<>());
         }
         return readOnly.execute(status -> toResponse(lineOf(reportId, lineId)));
     }
 
+    /** Como quedo una linea tras reintentarla, y si el almacen contesto (si no, la vuelta para ahi). */
+    record Retried(MaterialSyncStatus status, boolean answered) {
+    }
+
+    /**
+     * La salida de una linea para la vuelta programada ({@link StockSyncRetryServiceImpl}): como {@link #sync},
+     * sin ambito (no hay persona detras) y solo si la linea sigue esperando en un parte enviado o aprobado, o
+     * si esta en duda, este como este su parte: confirmar con la misma clave y el mismo cuerpo lo que ya se
+     * pidio no saca nada nuevo, y un parte devuelto a borrador no se queda con una linea que nadie liquida.
+     *
+     * @param projects los proyectos ya buscados en esta vuelta, por paquete
+     */
+    Retried retry(UUID reportId, UUID lineId, Map<Long, Optional<UUID>> projects) {
+        Pending pending = transaction.execute(status -> {
+            DailyReport report = locked(reportId);
+            MaterialUsage usage = lineOf(reportId, lineId);
+            MaterialSyncStatus stockStatus = usage.getStockStatus();
+            boolean waiting = stockStatus == MaterialSyncStatus.PENDING || stockStatus == MaterialSyncStatus.FAILED;
+            return (report.getStatus().counts() && waiting) || inDoubt(usage) ? pendingOf(report, usage) : null;
+        });
+        boolean answered = pending == null || converse(List.of(pending), projects);
+        return new Retried(readOnly.execute(status -> lineOf(reportId, lineId).getStockStatus()), answered);
+    }
+
     @Override
     public void syncReport(UUID reportId) {
-        List<Pending> pending;
         try {
-            pending = readOnly.execute(status -> reportRepository.findById(reportId)
+            List<Pending> pending = readOnly.execute(status -> reportRepository.findById(reportId)
                     .filter(report -> report.getStatus().counts())
                     .map(report -> repository.findByReport(reportId).stream()
                             .filter(usage -> !usage.getStockStatus().isSynced())
                             .map(usage -> pendingOf(report, usage)).toList())
                     .orElse(List.of()));
+            if (pending != null && !converse(pending, new HashMap<>())) {
+                // El almacen no contesta, o no a tiempo: las demas se quedan como estan y las recoge la vuelta
+                // programada. Esperar a cada una pasaria del tiempo que el gateway da a la peticion que envio el parte.
+                LOGGER.warn("mto-stock did not answer in time for daily report {}: its remaining material lines wait", reportId);
+            }
         } catch (RuntimeException failure) {
-            LOGGER.warn("The materials of daily report {} could not be read to send them to mto-stock: {}", reportId, failure.toString());
-            return;
-        }
-        for (Pending line : pending == null ? List.<Pending>of() : pending) {
-            try {
-                if (!output(line)) {
-                    // El almacen no contesta: las demas se quedan como estan y se sincronizan despues. Esperar a cada
-                    // una pasaria del tiempo que el gateway da a la peticion que envio el parte.
-                    LOGGER.warn("mto-stock did not answer for daily report {}: its remaining material lines wait", reportId);
-                    break;
-                }
-            } catch (RuntimeException failure) {
-                // Enviar el parte no falla por su material: la linea se queda como estaba y se sincroniza despues.
-                LOGGER.warn("Material line {} of daily report {} could not be sent to mto-stock: {}", line.lineId(), reportId, failure.toString());
-            }
+            // Enviar el parte no falla por su material: las lineas se quedan como estaban y se sincronizan despues.
+            LOGGER.warn("The materials of daily report {} could not be sent to mto-stock: {}", reportId, failure.toString());
         }
     }
 
+    /** Una linea ya marcada en duda, lista para pedirse: con que proyecto, y como estaba antes por si no llega a viajar. */
+    private record Armed(UUID projectId, boolean inDoubtBefore, MaterialSyncStatus before, String beforeErrorCode, String beforeError) {
+    }
+
     /**
-     * Pide la salida de una linea y apunta como fue. Con el almacen apagado no hace nada: la linea sigue PENDING.
+     * Pide las salidas de unas lineas, en orden, y apunta como fue cada una, todo dentro de
+     * {@code app.stock.sync.deadline}: el almacen se llama en otro hilo, y este, que es el de la peticion (con su
+     * usuario para la auditoria), espera y es el unico que escribe.
      *
-     * @return false si el almacen no contesto: quien manda varias lineas para ahi, en vez de esperar a cada una
+     * <p><b>Una linea se marca en duda antes de pedirla</b> ({@link #arm}: FAILED con su proyecto, que es lo que
+     * {@link #requireRemovable} no deja quitar), y el resultado sustituye la marca. Asi, pase lo que pase entre
+     * medias (el plazo, el parte devuelto a borrador, el proceso que muere), una salida que pudo viajar nunca se
+     * queda sin su linea. Lo que seguro no viajo no queda en duda: la linea sin proyecto todavia, la que no se
+     * empezo al cumplirse el plazo y la que el circuito abierto no dejo salir siguen (o vuelven a) como estaban.</p>
+     *
+     * <p>La pasada para en la primera linea que el almacen no contesta. Con el almacen apagado no hace nada.</p>
+     *
+     * @param projects los proyectos ya buscados en esta pasada, por paquete: uno se busca una vez
+     * @return false si el almacen no contesto, o no a tiempo, para alguna
      */
-    private boolean output(Pending line) {
-        if (!stock.isEnabled()) {
+    private boolean converse(List<Pending> lines, Map<Long, Optional<UUID>> projects) {
+        if (!stock.isEnabled() || lines.isEmpty()) {
             return true;
         }
-        try {
-            UUID projectId = line.stockProjectId() != null ? line.stockProjectId() : resolveProject(line);
+        Duration deadline = this.deadline;
+        long deadlineAt = System.nanoTime() + deadline.toNanos();
+        for (Pending line : lines) {
+            if (System.nanoTime() - deadlineAt >= 0) {
+                return false;
+            }
+            UUID projectId = line.stockProjectId();
             if (projectId == null) {
-                // Sin su proyecto no se pide: el cuerpo de la salida tiene que ser el mismo en cada reintento, y una
-                // salida sin proyecto repetida despues con el seria otra peticion con la misma clave (409 IDEM-001).
-                record(line.lineId(), MaterialSyncStatus.FAILED, null, "mto-stock has no project %s%d yet: it is created from the execution package"
-                        .formatted(PROJECT_PREFIX, line.executionPackageId()));
-                return true;
+                Optional<UUID> found = projects.get(line.executionPackageId());
+                if (found == null) {
+                    String code = PROJECT_PREFIX + line.executionPackageId();
+                    CompletableFuture<Optional<UUID>> asked = CompletableFuture.supplyAsync(() -> stock.findProjectIdByCode(code), conversations);
+                    if (!finished(asked, deadlineAt)) {
+                        return false;
+                    }
+                    if (asked.isCompletedExceptionally()) {
+                        // Es una lectura: no se pidio ninguna salida, y la linea sigue como estaba.
+                        notAsked(line.lineId(), String.valueOf(asked.exceptionNow().getMessage()));
+                        return false;
+                    }
+                    found = asked.resultNow();
+                    projects.put(line.executionPackageId(), found);
+                }
+                if (found.isEmpty()) {
+                    // Sin su proyecto no se pide: el cuerpo de la salida tiene que ser el mismo en cada reintento, y una
+                    // salida sin proyecto repetida despues con el seria otra peticion con la misma clave (409 IDEM-001).
+                    notAsked(line.lineId(), "mto-stock has no project %s%d yet: it is created from the execution package"
+                            .formatted(PROJECT_PREFIX, line.executionPackageId()));
+                    continue;
+                }
+                projectId = found.get();
             }
-            stock.output(line.materialId(), line.warehouseId(), projectId, line.quantity(), line.reportCode(), line.notes(),
-                    IDEMPOTENCY_PREFIX + line.lineId());
-            record(line.lineId(), MaterialSyncStatus.SYNCED, null, null);
-            return true;
-        } catch (StockRejectedException rejected) {
-            record(line.lineId(), MaterialSyncStatus.REJECTED, rejected.getStockErrorCode(), rejected.getMessage());
-            return true;
-        } catch (StockUnavailableException unavailable) {
-            record(line.lineId(), MaterialSyncStatus.FAILED, null, unavailable.getMessage());
-            return false;
+            Armed armed;
+            try {
+                UUID project = projectId;
+                armed = transaction.execute(status -> arm(line, project));
+            } catch (RuntimeException failure) {
+                // Sin la marca en duda no se pide: la linea se queda como estaba y se sigue con las demas.
+                LOGGER.warn("Material line {} could not be marked before asking mto-stock: {}", line.lineId(), failure.toString());
+                continue;
+            }
+            if (armed == null) {
+                continue;
+            }
+            CompletableFuture<Void> output = CompletableFuture.runAsync(() -> stock.output(line.materialId(), line.warehouseId(),
+                    armed.projectId(), line.quantity(), line.reportCode(), line.notes(), IDEMPOTENCY_PREFIX + line.lineId()), conversations);
+            if (!finished(output, deadlineAt)) {
+                output.whenComplete((done, failure) -> LOGGER.info("mto-stock answered for material line {} after the deadline ({}): it stays "
+                        + "FAILED and the retry settles it with its idempotency key", line.lineId(), failure == null ? "done" : failure.toString()));
+                apply(line.lineId(), MaterialSyncStatus.FAILED, null,
+                        "mto-stock did not answer within %d ms (app.stock.sync.deadline); the output may have arrived".formatted(deadline.toMillis()));
+                return false;
+            }
+            if (!output.isCompletedExceptionally()) {
+                apply(line.lineId(), MaterialSyncStatus.SYNCED, null, null);
+                continue;
+            }
+            Throwable failure = output.exceptionNow();
+            switch (failure) {
+                case StockRejectedException rejected ->
+                        apply(line.lineId(), MaterialSyncStatus.REJECTED, rejected.getStockErrorCode(), rejected.getMessage());
+                case StockNotCalledException notCalled -> {
+                    // No llego a viajar: lo que no estaba en duda antes vuelve a como estaba, y se puede quitar.
+                    if (armed.inDoubtBefore()) {
+                        apply(line.lineId(), MaterialSyncStatus.FAILED, null, notCalled.getMessage());
+                    } else if (armed.before() == MaterialSyncStatus.REJECTED) {
+                        apply(line.lineId(), MaterialSyncStatus.REJECTED, armed.beforeErrorCode(), armed.beforeError());
+                    } else {
+                        apply(line.lineId(), MaterialSyncStatus.PENDING, null, notCalled.getMessage());
+                    }
+                    return false;
+                }
+                case StockUnavailableException unavailable -> {
+                    apply(line.lineId(), MaterialSyncStatus.FAILED, null, unavailable.getMessage());
+                    return false;
+                }
+                // Algo que no es del almacen: pudo viajar o no, asi que la linea sigue en duda, y se sigue con las demas.
+                default -> LOGGER.warn("Material line {} could not be sent to mto-stock: {}", line.lineId(), failure.toString());
+            }
+        }
+        return true;
+    }
+
+    /** Espera a que termine hasta el plazo. Lo que termino justo al cumplirse cuenta como terminado. */
+    private static boolean finished(CompletableFuture<?> future, long deadlineAt) {
+        try {
+            future.get(Math.max(0, deadlineAt - System.nanoTime()), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException | RuntimeException settledOrNot) {
+            // Lo dice isDone.
+        }
+        return future.isDone();
+    }
+
+    /**
+     * La marca en duda de una linea, con su parte bloqueado (quitar la linea o borrar el parte esperan aqui, y
+     * despues ya no pueden). Devuelve null si ya no hay que pedirla: no esta, ya salio, o su parte volvio a
+     * borrador sin que ella estuviera en duda. Toda salida de una linea lleva el mismo proyecto: el que ya tenga.
+     */
+    private Armed arm(Pending line, UUID projectId) {
+        DailyReport report = reportRepository.findByIdForUpdate(line.reportId()).orElse(null);
+        MaterialUsage usage = report == null ? null : repository.findById(line.lineId())
+                .filter(candidate -> candidate.getReport().getId().equals(report.getId())).orElse(null);
+        if (usage == null || usage.getStockStatus().isSynced()) {
+            return null;
+        }
+        boolean inDoubt = inDoubt(usage);
+        if (!report.getStatus().counts() && !inDoubt) {
+            return null;
+        }
+        Armed armed = new Armed(usage.getStockProjectId() == null ? projectId : usage.getStockProjectId(), inDoubt, usage.getStockStatus(),
+                usage.getStockErrorCode(), usage.getStockError());
+        usage.setStockProjectId(armed.projectId());
+        usage.setStockStatus(MaterialSyncStatus.FAILED);
+        usage.setStockErrorCode(null);
+        usage.setStockError("Asked to mto-stock; waiting for its answer");
+        usage.setSyncedAt(null);
+        repository.saveAndFlush(usage);
+        return armed;
+    }
+
+    /** En duda: su salida se pidio (lleva su proyecto) y no se sabe como fue. FAILED sin proyecto nunca viajo. */
+    static boolean inDoubt(MaterialUsage usage) {
+        return usage.getStockStatus() == MaterialSyncStatus.FAILED && usage.getStockProjectId() != null;
+    }
+
+    /** Apunta como fue una linea. Un fallo de la base al apuntarlo no tira la pasada: la linea se queda en duda. */
+    private void apply(UUID lineId, MaterialSyncStatus outcome, String errorCode, String error) {
+        try {
+            record(lineId, outcome, errorCode, error);
+        } catch (RuntimeException failure) {
+            LOGGER.warn("What mto-stock answered for material line {} could not be recorded ({}): {}", lineId, outcome, failure.toString());
+        }
+    }
+
+    /** Una linea cuya salida no se llego a pedir: deja dicho por que, y si no estaba en duda queda PENDING (se puede quitar). */
+    private void notAsked(UUID lineId, String reason) {
+        try {
+            transaction.executeWithoutResult(status -> repository.findById(lineId).ifPresent(usage -> {
+                if (usage.getStockStatus().isSynced() || usage.getStockStatus() == MaterialSyncStatus.REJECTED) {
+                    return;
+                }
+                if (!inDoubt(usage)) {
+                    usage.setStockStatus(MaterialSyncStatus.PENDING);
+                }
+                usage.setStockError(reason.substring(0, Math.min(reason.length(), ERROR_LENGTH)));
+                repository.saveAndFlush(usage);
+            }));
+        } catch (RuntimeException failure) {
+            LOGGER.warn("Material line {} could not be noted as not asked: {}", lineId, failure.toString());
         }
     }
 
     /**
-     * El proyecto de mto-stock del paquete del parte ({@code EP-<id>}), guardado en la linea en cuanto se
-     * encuentra y antes de pedir la salida: toda salida de una linea lleva el mismo proyecto. Null si el almacen
-     * aun no lo tiene (lo crea al recibir el paquete): esa linea espera.
-     */
-    private UUID resolveProject(Pending line) {
-        Optional<UUID> project = stock.findProjectIdByCode(PROJECT_PREFIX + line.executionPackageId());
-        project.ifPresent(id -> transaction.executeWithoutResult(status -> repository.findById(line.lineId()).ifPresent(usage -> {
-            if (usage.getStockProjectId() == null) {
-                usage.setStockProjectId(id);
-                repository.saveAndFlush(usage);
-            }
-        })));
-        return project.orElse(null);
-    }
-
-    /**
-     * Solo se quita la linea que seguro no salio: la que aun no se pidio y la que el almacen rechazo. La que salio
-     * ya no se quita, y la que se quedo sin respuesta tampoco: su salida pudo llegar, y solo su clave lo confirma.
+     * Solo se quita la linea que seguro no salio: la que no se llego a pedir y la que el almacen rechazo. La que
+     * salio ya no se quita, y la que esta en duda tampoco: su salida pudo llegar, y solo su clave lo confirma.
      */
     static void requireRemovable(DailyReport report, MaterialUsage usage) {
         MaterialSyncStatus status = usage.getStockStatus();
@@ -216,9 +391,9 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
             throw new ReportRuleException("Daily report %s: that material already left the warehouse and cannot be removed"
                     .formatted(report.getCode()));
         }
-        if (status == MaterialSyncStatus.FAILED) {
+        if (inDoubt(usage)) {
             throw new ReportRuleException(("Daily report %s: the warehouse did not answer for that material and it may have left; "
-                    + "it is settled when the report is submitted again").formatted(report.getCode()));
+                    + "it is asked again automatically every few minutes until the warehouse says").formatted(report.getCode()));
         }
     }
 
@@ -252,7 +427,7 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
     }
 
     private static Pending pendingOf(DailyReport report, MaterialUsage usage) {
-        return new Pending(usage.getId(), usage.getMaterialId(), usage.getWarehouseId(), usage.getQuantity(), usage.getNotes(), report.getCode(),
+        return new Pending(report.getId(), usage.getId(), usage.getMaterialId(), usage.getWarehouseId(), usage.getQuantity(), usage.getNotes(), report.getCode(),
                 report.getExecutionPackageId(), usage.getStockProjectId());
     }
 

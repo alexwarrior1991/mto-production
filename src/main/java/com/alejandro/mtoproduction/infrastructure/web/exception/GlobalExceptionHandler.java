@@ -16,6 +16,7 @@ import jakarta.validation.ConstraintViolation;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.core.PropertyReferenceException;
 import org.springframework.http.HttpMethod;
@@ -25,6 +26,7 @@ import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
+import org.springframework.transaction.CannotCreateTransactionException;
 import org.springframework.validation.ObjectError;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
@@ -79,6 +81,21 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(ScopeDeniedException.class)
     public ResponseEntity<ApiErrorResponse> handleScopeDenied(ScopeDeniedException exception, HttpServletRequest request) {
         return businessResponse(exception, HttpStatus.FORBIDDEN, request);
+    }
+
+    /**
+     * 503 APP-503 con {@code Retry-After}: el pool no dio una conexion a tiempo
+     * ({@code spring.datasource.hikari.connection-timeout}, por debajo del read-timeout del gateway) o la
+     * base no responde. Es transitorio, y el cliente lo ve en vez del 504 del gateway con la peticion
+     * todavia esperando detras. Como en mto-maintenance y mto-resources.
+     */
+    @ExceptionHandler({CannotCreateTransactionException.class, DataAccessResourceFailureException.class})
+    public ResponseEntity<ApiErrorResponse> handleDatabaseUnavailable(Exception exception, HttpServletRequest request) {
+        LOGGER.warn("Database unavailable for {} {}: {}", request.getMethod(), request.getRequestURI(), exception.toString());
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header("Retry-After", "1")
+                .body(errorResponse(HttpStatus.SERVICE_UNAVAILABLE, "The database did not answer in time; try again in a moment",
+                        "APP-503", List.of(), request));
     }
 
     /**

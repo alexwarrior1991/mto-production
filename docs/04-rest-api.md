@@ -79,8 +79,11 @@ lecturas, tenga la vía los postes que tenga.
 "quantity", "notes"}`, con los ids de `mto-stock`) y responde 201 con la línea, que trae la copia del
 material (`materialCode`, `materialName`, `unitOfMeasure`) y su `stockStatus`: `PENDING` hasta que el parte
 se envía. `POST .../submit` pide entonces la salida de cada línea y devuelve el parte con cómo fue cada una:
-`SYNCED`, `FAILED` (el almacén no contestó) o `REJECTED` (dijo que no; `stockErrorCode` y `stockError` traen
-su código y su motivo, por ejemplo `STK-001` sin existencias). El envío nunca falla por su material.
+`SYNCED`, `FAILED` (se pidió y el almacén no contestó: pudo salir) o `REJECTED` (dijo que no; `stockErrorCode` y `stockError` traen
+su código y su motivo, por ejemplo `STK-001` sin existencias). El envío nunca falla por su material, ni lo
+espera más de 10 s (`app.stock.sync.deadline`): la línea sin contestar para entonces vuelve `FAILED`, las que no
+se llegaron a pedir (también la que espera a que el almacén tenga el proyecto del paquete), `PENDING`, y unas
+y otras se reintentan solas cada 5 minutos; una `FAILED`, también si su parte volvió a borrador.
 `POST .../materials/{lineId}/sync` vuelve a pedir la salida de una línea de un parte enviado o aprobado y
 responde siempre 200 con la línea. Una línea cuyo material ya salió, o cuya salida se quedó sin respuesta, no se quita (409 `RPT-001`), ni se
 borra el borrador que la lleva.
@@ -115,6 +118,7 @@ Todos con la misma forma, la de `mto-resources` y `mto-maintenance`, que las dos
 | `SCP-403` | 403 | El parte es de un equipo fuera del ámbito de quien escribe |
 | `CON-001` | 409 | Versión vieja: otra persona guardó antes |
 | `VAL-001` | 400 | Petición no válida |
+| `APP-503` | 503 | La base no dio una conexión a tiempo (10 s); transitorio, con `Retry-After` |
 | `<AGR>-404` | 404 | No existe: `RPT` (parte), `PRG` (línea), `WRN` (cantón), `WAC` (actividad), `TGT` (objetivo), `ELM` (elemento), `PTM` (equipo). Prefijos propios, que no repiten los de otros servicios (`ACT-404` es de `mto-notification`, `TEA-*` y `MAT-*` de `mto-maintenance`) |
 | `WRN-409` | 409 | Ya hay un cantón con ese código en esa vía |
 
