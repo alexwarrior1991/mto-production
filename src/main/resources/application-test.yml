@@ -29,6 +29,9 @@ app:
   # salidas ponen su propio StockClient.
   stock:
     enabled: false
+    # La vuelta de reintento tampoco corre sola (con stock apagado no existe): BusinessLayerTest la llama.
+    sync-retry:
+      enabled: false
   security:
     audience-validation-enabled: ${KEYCLOAK_AUDIENCE_VALIDATION_ENABLED:false}
     expose-api-docs: ${APP_SECURITY_EXPOSE_API_DOCS:true}

@@ -6,7 +6,10 @@ import com.alejandro.mtoproduction.application.service.InboxMessageService;
 import com.alejandro.mtoproduction.application.service.InboxPurgeService;
 import com.alejandro.mtoproduction.application.service.ActivityService;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
+import com.alejandro.mtoproduction.application.service.MaterialUsageService;
 import com.alejandro.mtoproduction.application.service.ProgressService;
+import com.alejandro.mtoproduction.application.service.StockClient;
+import com.alejandro.mtoproduction.application.service.StockSyncRetryService;
 import com.alejandro.mtoproduction.application.service.TargetService;
 import com.alejandro.mtoproduction.application.service.IncomingEventHandler;
 import com.alejandro.mtoproduction.application.service.IncomingEventProcessor;
@@ -57,7 +60,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = {
         "app.rabbitmq.enabled=false",
-        "app.inbox.purge.enabled=false"
+        "app.inbox.purge.enabled=false",
+        "app.stock.sync-retry.enabled=false"
 })
 class MtoProductionApplicationTests extends PostgreSQLTestContainer {
 
@@ -94,7 +98,8 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
         assertNotNull(context.getBean(SchedulingConfiguration.class), "The pool of the @Scheduled jobs");
         for (Class<?> type : List.of(DomainEventPublisher.class, InboxMessageService.class, InboxPurgeService.class,
                 IncomingEventProcessor.class, EntityAuditService.class, WorkElementService.class, TeamService.class,
-                ActivityService.class, WireRunService.class, DailyReportService.class, ProgressService.class, TargetService.class)) {
+                ActivityService.class, WireRunService.class, DailyReportService.class, ProgressService.class, TargetService.class,
+                MaterialUsageService.class, StockSyncRetryService.class, StockClient.class)) {
             assertNotNull(context.getBean(type), type.getSimpleName());
         }
         // De que sale que hay que construir y quien lo construye.

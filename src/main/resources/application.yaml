@@ -173,6 +173,22 @@ app:
       failure-rate-threshold: ${APP_STOCK_CB_FAILURE_RATE_THRESHOLD:50}
       wait-duration-in-open-state: ${APP_STOCK_CB_WAIT_DURATION_IN_OPEN_STATE:30s}
       timeout: ${APP_STOCK_CB_TIMEOUT:10s}
+    # Enviar un parte (y sincronizar una linea) habla con el almacen por sus lineas, una detras de otra, en
+    # otro hilo y con un plazo para todas, contado con el proyecto del paquete incluido. Cumplido, la linea
+    # que estaba en el aire queda FAILED (sin respuesta), las que no se llegaron a pedir siguen PENDING y la
+    # peticion responde. Queda por debajo del read-timeout del gateway (15 s), con margen para las
+    # transacciones: mas, y el gateway responderia 504 con el parte ya enviado.
+    sync:
+      deadline: ${APP_STOCK_SYNC_DEADLINE:10s}
+    # Reintento automatico de las lineas de material de partes enviados o aprobados que aun no han salido
+    # (FAILED: stock no contesto; PENDING: no se llego a pedir). Cada salida va con la clave de idempotencia
+    # de su linea, asi que repetirla no saca el material dos veces, mientras mto-stock la recuerde
+    # (app.idempotency.retention alli, 30 dias). Cada vuelta para en la primera linea a la que stock sigue
+    # sin contestar. Con varias replicas la vuelta corre en una (un cerrojo de aviso de sesion de
+    # PostgreSQL); las demas se la saltan. Con enabled=false esas lineas esperan a un /sync a mano.
+    sync-retry:
+      enabled: ${APP_STOCK_SYNC_RETRY_ENABLED:true}
+      interval: ${APP_STOCK_SYNC_RETRY_INTERVAL:PT5M}
   # Los plazos de las dos llamadas a Keycloak que hace Spring Security por su cuenta. El endpoint de token
   # de la cuenta de servicio no tenia ninguno (un Keycloak que acepta y no contesta colgaba a quien enviaba
   # un parte); el JWK Set con el que se validan los JWT tenia 30 s + 30 s, el doble de lo que espera el
