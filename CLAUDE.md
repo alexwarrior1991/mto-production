@@ -144,8 +144,13 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   conexión 10 s y después es 503 `APP-503`. Sin `lock_timeout` global.
 - **Una línea queda en duda antes de que su salida viaje** (`MaterialUsageServiceImpl.arm`: `FAILED` con su
   proyecto, con el parte bloqueado), y el resultado sustituye la marca. `FAILED` es «pudo salir» y no se quita
-  (`inDoubt`); lo que seguro no viajó (sin proyecto, no empezada al cumplirse el plazo, el circuito abierto:
-  `StockNotCalledException`) sigue o vuelve a `PENDING`. Un camino nuevo que pida una salida la marca antes.
+  (`inDoubt`); lo que seguro no viajó sigue o vuelve a `PENDING`: sin proyecto, no empezada al cumplirse el
+  plazo, o una `StockNotCalledException` (`RestClientStockClient.neverLeft`: el circuito abierto, sin token de
+  Keycloak, o sin conexión con `mto-stock`: rechazada, sin abrirse en su plazo, host sin resolver; para el
+  circuito esos fallos siguen contando como caída). Un plazo de lectura, una conexión cortada o un 5xx pudieron
+  viajar: `FAILED`. Lo que no es «salió» solo se apunta si la línea sigue con la `version` que dejó la marca
+  de esa conversación (`Armed.version`, que cada marca sube): otra que la volvió a marcar tiene su salida en el
+  aire. Un camino nuevo que pida una salida la marca antes.
 - **Lo que no salió del almacén se reintenta solo, una vuelta a la vez** (`StockSyncRetryServiceImpl`, cada
   `app.stock.sync-retry.interval`): las líneas `FAILED` o `PENDING` de partes enviados o aprobados que llevan
   un minuto sin cambiar, y las `FAILED` (en duda) también de un borrador, nunca las `REJECTED`; un proyecto se

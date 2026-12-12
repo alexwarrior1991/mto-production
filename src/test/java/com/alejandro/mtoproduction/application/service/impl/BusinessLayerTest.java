@@ -2046,6 +2046,93 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     }
 
     /**
+     * Se envia el parte con el almacen caido de forma que la salida seguro no salio de aqui (sin token, sin
+     * conexion: {@code StockNotCalledException}), y el supervisor lo rechaza: la linea no queda en duda. Sigue
+     * PENDING, la vuelta programada no saca el material de un borrador, y se puede quitar.
+     */
+    @Test
+    void aLineWhoseOutputNeverLeftIsNotInDoubtAndIsRemovedAfterItsReportIsRejected() {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            stock.projects.put("EP-" + ep, UUID.randomUUID());
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Solo acopio"));
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            stock.notCalled.add(line.materialId());
+            reports.submit(report.id());
+            materials.syncReport(report.id());
+            assertEquals(MaterialSyncStatus.PENDING, linesOf(report.id()).get(line.id()).stockStatus(), "It never left: not in doubt");
+
+            actAsSupervisor();
+            reports.reject(report.id(), "Falta el avance");
+            stock.notCalled.clear();
+            stockRetry.retryLinesUnchangedSince(Instant.now().plusSeconds(60));
+
+            assertEquals(MaterialSyncStatus.PENDING, linesOf(report.id()).get(line.id()).stockStatus());
+            assertEquals(0, stock.attemptsOf(line.materialId()), "The retry takes nothing out of the warehouse for a draft");
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            materials.delete(report.id(), line.id());
+            assertTrue(linesOf(report.id()).isEmpty());
+        } finally {
+            stock.reset(false);
+        }
+    }
+
+    /**
+     * Dos conversaciones a la vez sobre la misma linea (el boton y la vuelta programada): la primera marca y
+     * pide, la segunda vuelve a marcar y pide, y a la primera el almacen le dice que no mientras la salida de la
+     * segunda sigue en el aire. Ese rechazo ya no se apunta: la linea sigue en duda (no se puede quitar) hasta que
+     * conteste la salida que vuela. Sin comparar la version de su propia marca, quedaba REJECTED y quitable.
+     */
+    @Test
+    void anOutcomeDoesNotTakeOutOfDoubtALineThatAnotherConversationAskedForAgain() throws Exception {
+        stock.reset(true);
+        CountDownLatch first = new CountDownLatch(1);
+        CountDownLatch second = new CountDownLatch(1);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            stock.projects.put("EP-" + ep, UUID.randomUUID());
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Solo acopio"));
+            UUID material = UUID.randomUUID();
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(material, UUID.randomUUID(), BigDecimal.TEN, null));
+            reports.submit(report.id());
+            stock.script.put(material, attempt -> {
+                try {
+                    (attempt == 1 ? first : second).await(10, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                if (attempt == 1) {
+                    throw new StockRejectedException("Not enough stock", 409, "STK-001", null);
+                }
+            });
+
+            java.util.concurrent.CompletableFuture<Void> one = java.util.concurrent.CompletableFuture.runAsync(() -> materials.syncReport(report.id()));
+            awaitUntil(() -> stock.attemptsOf(material) == 1);
+            java.util.concurrent.CompletableFuture<Void> two = java.util.concurrent.CompletableFuture.runAsync(() -> materials.syncReport(report.id()));
+            awaitUntil(() -> stock.attemptsOf(material) == 2);
+
+            first.countDown();
+            one.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(MaterialSyncStatus.FAILED, linesOf(report.id()).get(line.id()).stockStatus(),
+                    "The output of the second conversation is still in the air");
+            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), line.id()));
+
+            second.countDown();
+            two.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertEquals(MaterialSyncStatus.SYNCED, linesOf(report.id()).get(line.id()).stockStatus());
+        } finally {
+            first.countDown();
+            second.countDown();
+            stock.reset(false);
+        }
+    }
+
+    /**
      * La vuelta programada pide las salidas que esperan (sin respuesta o sin pedir) de partes enviados, y solo
      * esas: ni la rechazada, ni la de un borrador. Para en la primera linea que el almacen no contesta, y la
      * vuelta siguiente empieza por la de despues. Una sola a la vez: con el cerrojo de sesion cogido (otra
@@ -2290,6 +2377,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         /** El material cuya salida se queda esperando hasta que se suelte {@code hang}, y entonces sale. */
         volatile UUID hangOn;
         volatile CountDownLatch hang = new CountDownLatch(1);
+        /** Lo que hace cada salida de un material segun su numero de intento (esperar, fallar...); sin guion, lo de siempre. */
+        final Map<UUID, java.util.function.IntConsumer> script = new java.util.concurrent.ConcurrentHashMap<>();
 
         int attemptsOf(UUID materialId) {
             return attemptsByMaterial.getOrDefault(materialId, 0);
@@ -2297,6 +2386,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
         void reset(boolean on) {
             attemptsByMaterial.clear();
+            script.clear();
             unanswered.clear();
             notCalled.clear();
             projectLookups.clear();
@@ -2334,7 +2424,11 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
                 throw new com.alejandro.mtoproduction.application.exception.StockNotCalledException("mto-stock was not called: its circuit is open", null);
             }
             attempts.incrementAndGet();
-            attemptsByMaterial.merge(materialId, 1, Integer::sum);
+            int attempt = attemptsByMaterial.merge(materialId, 1, Integer::sum);
+            java.util.function.IntConsumer scripted = script.get(materialId);
+            if (scripted != null) {
+                scripted.accept(attempt);
+            }
             if (materialId.equals(hangOn)) {
                 hangOn = null;
                 try {

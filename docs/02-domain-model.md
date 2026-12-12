@@ -127,8 +127,24 @@ reservas: se apunta lo que se gastó.
 - **Una línea queda en duda antes de que su salida viaje.** Justo antes de pedirla, con su parte bloqueado,
   la línea se marca `FAILED` con su proyecto, y la respuesta del almacén sustituye la marca. Así una salida
   que pudo viajar nunca se queda sin su línea, pase lo que pase entre medias: el plazo, el parte devuelto a
-  borrador, el proceso que muere. `FAILED` es solo eso, «pudo salir»: lo que seguro no viajó (sin proyecto
-  todavía, no empezada al cumplirse el plazo, el circuito abierto que ni llamó) sigue o vuelve a `PENDING`.
+  borrador, el proceso que muere. `FAILED` es solo eso, «pudo salir»: lo que seguro no viajó sigue o vuelve a
+  `PENDING` (y se puede quitar): sin proyecto todavía, no empezada al cumplirse el plazo, o una petición que no
+  salió de este servicio (`StockNotCalledException`: el circuito abierto que ni llamó, Keycloak que no dio el
+  token, o sin conexión con `mto-stock`: rechazada, sin abrirse en su plazo, un host que no se resuelve). Un
+  plazo de lectura, una conexión cortada a medias o un 5xx no lo aseguran: `FAILED`. Para el circuito `stock`
+  todos son una caída, viajaran o no.
+- **Dos conversaciones sobre la misma línea no se pisan.** El botón de sincronizar y la vuelta programada
+  pueden pedir la misma línea a la vez (con la misma clave: el almacén la saca una vez). Cada marca sube la
+  `version` de la línea, y lo que una conversación tenga que apuntar que no sea «salió» (un rechazo, «no
+  viajó») solo se apunta si la línea sigue como la dejó su propia marca: si otra la marcó después, su salida
+  puede estar en el aire, y la línea sigue en duda hasta que esa conteste.
+- **Caso residual: un borrador del que sale material.** Si la salida se pidió y quedó sin respuesta (un plazo
+  de lectura, la conexión cortada) y el supervisor rechaza el parte, la línea está en duda en un borrador. A
+  `mto-stock` no se le puede preguntar por una salida, solo repetirla con su clave: la vuelta la repite, y si
+  la primera no había llegado, es entonces cuando el material sale, con el parte en borrador. Es el precio de
+  no dejar nunca una salida hecha sin su línea; la línea queda `SYNCED` y no se quita, y si el parte no se
+  vuelve a enviar, el material se devuelve con un ajuste en Almacén. Lo que seguro no viajó (arriba) no entra
+  aquí: sigue `PENDING` y la vuelta no lo pide en un borrador.
 - **El almacén nunca falla el parte.** Las salidas se piden después de confirmar el envío, fuera de su
   transacción: si `mto-stock` no contesta la línea queda `FAILED`, y si dice que no, `REJECTED` con su código
   y su motivo. Al enviar, la pasada para en la primera línea que el almacén no contesta (las demás siguen

@@ -20,6 +20,7 @@ import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyRe
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.MaterialUsageRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.LockModeType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -32,6 +33,7 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -203,8 +205,13 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
         }
     }
 
-    /** Una linea ya marcada en duda, lista para pedirse: con que proyecto, y como estaba antes por si no llega a viajar. */
-    private record Armed(UUID projectId, boolean inDoubtBefore, MaterialSyncStatus before, String beforeErrorCode, String beforeError) {
+    /**
+     * Una linea ya marcada en duda, lista para pedirse: con que proyecto, como estaba antes por si no llega a
+     * viajar, y la {@code version} con la que quedo su marca: si otra conversacion la vuelve a marcar despues, lo
+     * que esta tenga que decir (salvo que salio) ya no se apunta.
+     */
+    private record Armed(UUID projectId, boolean inDoubtBefore, MaterialSyncStatus before, String beforeErrorCode, String beforeError,
+                         Long version) {
     }
 
     /**
@@ -276,31 +283,31 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
             if (!finished(output, deadlineAt)) {
                 output.whenComplete((done, failure) -> LOGGER.info("mto-stock answered for material line {} after the deadline ({}): it stays "
                         + "FAILED and the retry settles it with its idempotency key", line.lineId(), failure == null ? "done" : failure.toString()));
-                apply(line.lineId(), MaterialSyncStatus.FAILED, null,
+                apply(line.lineId(), armed, MaterialSyncStatus.FAILED, null,
                         "mto-stock did not answer within %d ms (app.stock.sync.deadline); the output may have arrived".formatted(deadline.toMillis()));
                 return false;
             }
             if (!output.isCompletedExceptionally()) {
-                apply(line.lineId(), MaterialSyncStatus.SYNCED, null, null);
+                apply(line.lineId(), armed, MaterialSyncStatus.SYNCED, null, null);
                 continue;
             }
             Throwable failure = output.exceptionNow();
             switch (failure) {
                 case StockRejectedException rejected ->
-                        apply(line.lineId(), MaterialSyncStatus.REJECTED, rejected.getStockErrorCode(), rejected.getMessage());
+                        apply(line.lineId(), armed, MaterialSyncStatus.REJECTED, rejected.getStockErrorCode(), rejected.getMessage());
                 case StockNotCalledException notCalled -> {
                     // No llego a viajar: lo que no estaba en duda antes vuelve a como estaba, y se puede quitar.
                     if (armed.inDoubtBefore()) {
-                        apply(line.lineId(), MaterialSyncStatus.FAILED, null, notCalled.getMessage());
+                        apply(line.lineId(), armed, MaterialSyncStatus.FAILED, null, notCalled.getMessage());
                     } else if (armed.before() == MaterialSyncStatus.REJECTED) {
-                        apply(line.lineId(), MaterialSyncStatus.REJECTED, armed.beforeErrorCode(), armed.beforeError());
+                        apply(line.lineId(), armed, MaterialSyncStatus.REJECTED, armed.beforeErrorCode(), armed.beforeError());
                     } else {
-                        apply(line.lineId(), MaterialSyncStatus.PENDING, null, notCalled.getMessage());
+                        apply(line.lineId(), armed, MaterialSyncStatus.PENDING, null, notCalled.getMessage());
                     }
                     return false;
                 }
                 case StockUnavailableException unavailable -> {
-                    apply(line.lineId(), MaterialSyncStatus.FAILED, null, unavailable.getMessage());
+                    apply(line.lineId(), armed, MaterialSyncStatus.FAILED, null, unavailable.getMessage());
                     return false;
                 }
                 // Algo que no es del almacen: pudo viajar o no, asi que la linea sigue en duda, y se sigue con las demas.
@@ -338,15 +345,20 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
         if (!report.getStatus().counts() && !inDoubt) {
             return null;
         }
-        Armed armed = new Armed(usage.getStockProjectId() == null ? projectId : usage.getStockProjectId(), inDoubt, usage.getStockStatus(),
-                usage.getStockErrorCode(), usage.getStockError());
-        usage.setStockProjectId(armed.projectId());
+        UUID armedProject = usage.getStockProjectId() == null ? projectId : usage.getStockProjectId();
+        MaterialSyncStatus before = usage.getStockStatus();
+        String beforeErrorCode = usage.getStockErrorCode();
+        String beforeError = usage.getStockError();
+        usage.setStockProjectId(armedProject);
         usage.setStockStatus(MaterialSyncStatus.FAILED);
         usage.setStockErrorCode(null);
         usage.setStockError("Asked to mto-stock; waiting for its answer");
         usage.setSyncedAt(null);
-        repository.saveAndFlush(usage);
-        return armed;
+        MaterialUsage marked = repository.saveAndFlush(usage);
+        // Cada marca sube la version, tambien la que no cambia nada (otra conversacion la acaba de marcar igual):
+        // es lo que distingue una marca de la siguiente.
+        entityManager.lock(marked, LockModeType.PESSIMISTIC_FORCE_INCREMENT);
+        return new Armed(armedProject, inDoubt, before, beforeErrorCode, beforeError, marked.getVersion());
     }
 
     /** En duda: su salida se pidio (lleva su proyecto) y no se sabe como fue. FAILED sin proyecto nunca viajo. */
@@ -355,9 +367,9 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
     }
 
     /** Apunta como fue una linea. Un fallo de la base al apuntarlo no tira la pasada: la linea se queda en duda. */
-    private void apply(UUID lineId, MaterialSyncStatus outcome, String errorCode, String error) {
+    private void apply(UUID lineId, Armed armed, MaterialSyncStatus outcome, String errorCode, String error) {
         try {
-            record(lineId, outcome, errorCode, error);
+            record(lineId, armed.version(), outcome, errorCode, error);
         } catch (RuntimeException failure) {
             LOGGER.warn("What mto-stock answered for material line {} could not be recorded ({}): {}", lineId, outcome, failure.toString());
         }
@@ -397,10 +409,20 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
         }
     }
 
-    private void record(UUID lineId, MaterialSyncStatus outcome, String errorCode, String error) {
+    /**
+     * Apunta como fue una linea, si sigue como la dejo la marca de esta conversacion ({@code armedVersion}). Que
+     * salio se apunta siempre. Lo demas no, si otra conversacion la marco despues (el boton y la vuelta programada
+     * a la vez): su salida puede estar en el aire, y bajarla de en duda la dejaria quitable. Dos que escriben a la
+     * vez las separa el {@code @Version} de la linea: la segunda falla y no toca nada.
+     */
+    private void record(UUID lineId, Long armedVersion, MaterialSyncStatus outcome, String errorCode, String error) {
         transaction.executeWithoutResult(status -> repository.findById(lineId).ifPresent(usage -> {
             if (usage.getStockStatus().isSynced()) {
                 // Otro intento ya la dejo hecha: lo hecho no se pisa con un fallo posterior.
+                return;
+            }
+            if (!outcome.isSynced() && !Objects.equals(usage.getVersion(), armedVersion)) {
+                LOGGER.info("Material line {} was asked again by another conversation: {} of this one is not recorded", lineId, outcome);
                 return;
             }
             usage.setStockStatus(outcome);

@@ -339,8 +339,60 @@ class StockClientTest {
         }
     }
 
-    /** El cliente como lo arma la configuracion real, con su gestor de tokens, contra ese servidor y con plazos de test. */
+    /**
+     * Lo que seguro no salio de este proceso no deja la linea en duda: sin token (Keycloak dice que no) y sin
+     * conexion con mto-stock (rechazada) son {@code StockNotCalledException}. Para el circuito siguen siendo una
+     * caida: dos seguidas lo abren. Un 503, que si viajo, sigue siendo una caida a secas.
+     */
+    @Test
+    void aFailedTokenOrARefusedConnectionNeverLeftAndStillCountsForTheCircuit() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/realms/mto/protocol/openid-connect/token",
+                exchange -> respond(exchange, 200, "{\"access_token\":\"the-token\",\"token_type\":\"Bearer\",\"expires_in\":300}"));
+        server.createContext("/realms/disabled/token", exchange -> respond(exchange, 400,
+                "{\"error\":\"unauthorized_client\",\"error_description\":\"Client not enabled to retrieve service account\"}"));
+        server.createContext("/api/v1/inventory/movements/outputs", exchange -> respond(exchange, 503, "{}"));
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            String token = base + "/realms/mto/protocol/openid-connect/token";
+            int closedPort;
+            try (ServerSocket closed = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+                closedPort = closed.getLocalPort();
+            }
+
+            CircuitBreakerRegistry withoutToken = CircuitBreakerRegistry.ofDefaults();
+            RestClientStockClient noToken = wiredClient(base, base + "/realms/disabled/token", withoutToken);
+            for (int times = 0; times < 2; times++) {
+                StockNotCalledException notCalled = assertThrows(StockNotCalledException.class,
+                        () -> noToken.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                assertInstanceOf(OAuth2AuthorizationException.class, notCalled.getCause());
+            }
+            assertEquals(CircuitBreaker.State.OPEN, withoutToken.find("stock").orElseThrow().getState(), "No token is an outage for the circuit");
+
+            CircuitBreakerRegistry withoutConnection = CircuitBreakerRegistry.ofDefaults();
+            RestClientStockClient refused = wiredClient("http://127.0.0.1:" + closedPort, token, withoutConnection);
+            for (int times = 0; times < 2; times++) {
+                assertThrows(StockNotCalledException.class, () -> refused.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+            }
+            assertEquals(CircuitBreaker.State.OPEN, withoutConnection.find("stock").orElseThrow().getState(),
+                    "A refused connection is an outage for the circuit");
+
+            // Un 503 llego a mto-stock: pudo viajar, asi que no es "no se llamo".
+            StockUnavailableException answered = assertThrows(StockUnavailableException.class,
+                    () -> wiredClient(base, token).output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+            assertFalse(answered instanceof StockNotCalledException, answered.getMessage());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static RestClientStockClient wiredClient(String stockUrl, String tokenUri) {
+        return wiredClient(stockUrl, tokenUri, CircuitBreakerRegistry.ofDefaults());
+    }
+
+    /** El cliente como lo arma la configuracion real, con su gestor de tokens, contra ese servidor y con plazos de test. */
+    private static RestClientStockClient wiredClient(String stockUrl, String tokenUri, CircuitBreakerRegistry registry) {
         ClientRegistration registration = ClientRegistration.withRegistrationId("mto-services")
                 .clientId("mto-production-svc")
                 .clientSecret("not-a-secret")
@@ -357,7 +409,7 @@ class StockClientTest {
                 properties(stockUrl, Duration.ofSeconds(2), Duration.ofSeconds(30)),
                 new KeycloakHttpProperties(timeout, timeout, timeout, timeout),
                 beans.getBeanProvider(ClientRegistrationRepository.class), beans.getBeanProvider(OAuth2AuthorizedClientService.class)),
-                circuitFactory(CircuitBreakerRegistry.ofDefaults(), Duration.ofSeconds(30)));
+                circuitFactory(registry, Duration.ofSeconds(30)));
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String json) throws java.io.IOException {

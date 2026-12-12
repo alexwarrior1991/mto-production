@@ -9,11 +9,16 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.cloud.client.circuitbreaker.CircuitBreaker;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
+import java.net.http.HttpConnectTimeoutException;
+import java.nio.channels.UnresolvedAddressException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -163,8 +168,30 @@ public class RestClientStockClient implements StockClient {
             LOGGER.warn("mto-stock call '{}' not made: the circuit is open", operation);
             return new StockNotCalledException("mto-stock was not called for '" + operation + "': its circuit is open", throwable);
         }
+        if (neverLeft(throwable)) {
+            LOGGER.warn("mto-stock call '{}' not made: {}", operation, throwable.toString());
+            return new StockNotCalledException("mto-stock was not called for '" + operation + "': " + throwable.getMessage(), throwable);
+        }
         LOGGER.warn("mto-stock call '{}' failed: {}", operation, throwable.toString());
         return new StockUnavailableException("mto-stock is unavailable for '" + operation + "': " + throwable.getMessage(), throwable);
+    }
+
+    /**
+     * Si el fallo dice que la peticion seguro no salio de este proceso: no hubo token (cualquier fallo al pedirlo
+     * a Keycloak), o no hubo conexion con mto-stock (rechazada, sin abrirse en su plazo, o un host que no se
+     * resuelve). Un plazo de lectura, una conexion cortada o un 5xx no lo dicen: la peticion pudo llegar.
+     * Para el circuito siguen siendo una caida: esto solo decide si la linea queda en duda.
+     */
+    static boolean neverLeft(Throwable throwable) {
+        Set<Throwable> seen = new java.util.HashSet<>();
+        for (Throwable cause = throwable; cause != null && seen.add(cause); cause = cause.getCause()) {
+            if (cause instanceof OAuth2AuthorizationException || cause instanceof ConnectException
+                    || cause instanceof HttpConnectTimeoutException || cause instanceof UnknownHostException
+                    || cause instanceof UnresolvedAddressException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** El cuerpo de error de mto-stock, o null si no se puede leer (un proxy, un cuerpo vacio...). */
