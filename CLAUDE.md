@@ -48,10 +48,14 @@ Tres capas bajo `com.alejandro.mtoproduction`, el mismo reparto que `mto-resourc
   el manejador de errores; `ProductionApiPaths`, las rutas en un solo sitio), `messaging/rabbitmq`
   (`MasterDataEventConsumer`, `ResourcesEventConsumer`), `messaging/outbox` (copia del de
   `mto-configuration`, la misma que llevan los hermanos), `stock` (`RestClientStockClient`, una copia
-  reducida del de `mto-maintenance`, sin circuito).
-- `configuration` — seguridad, `rabbitmq`, `messaging` (firma), `outbox`, `inbox`, `scheduling`, `stock`
-  (`StockProperties`, `app.stock.*`, y el cliente con la cuenta de servicio `mto-production-svc`), auditoría
-  JPA, OpenAPI, `Clock`.
+  reducida del de `mto-maintenance`, con su circuito `stock`), `persistence/repository/SessionAdvisoryLock`
+  (el de `mto-maintenance`).
+- `configuration` — seguridad (también `KeycloakHttpProperties`, `app.keycloak.http.*`, y
+  `KeycloakHttpClients`, los de `mto-resources`: el token y el JWK Set con plazo), `rabbitmq`, `messaging`
+  (firma), `outbox`, `inbox`, `scheduling`, `stock` (`StockProperties`, `app.stock.*`, el cliente con la
+  cuenta de servicio `mto-production-svc`, su circuito y `StockCircuitBreakerExecutorConfiguration`;
+  `StockSyncProperties`, `app.stock.sync.*`; `StockSyncRetryConfiguration`, la vuelta de reintento),
+  auditoría JPA, OpenAPI, `Clock`.
 
 Las piezas comunes están copiadas de `mto-resources` con sus tests (`docs/01-architecture.md` dice cuáles):
 un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las operaciones de fondo.
@@ -129,6 +133,21 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   quedó sin respuesta se quita (`MaterialUsageServiceImpl.requireRemovable`, que también guarda el borrado del
   parte). Con
   `app.stock.enabled=false` (los tests) el cliente es el `NoOpStockClient`.
+- **Nada espera a `mto-stock`, a Keycloak ni a una conexión más que el gateway (15 s)**
+  (`docs/01-architecture.md`). La conversación con el almacén de una petición corre en otro hilo
+  (`MaterialUsageServiceImpl.Conversation`, que no toca la base) y el de la petición, el único que escribe, la
+  espera como mucho `app.stock.sync.deadline` (10 s): la línea en el aire queda `FAILED`, las no pedidas siguen
+  `PENDING`. Cada llamada tiene un plazo total (`app.stock.read-timeout`, el `HttpClient` de la JDK; nunca
+  `SimpleClientHttpRequestFactory`, cuyo plazo es de cada lectura) y pasa por el circuito `stock`, que solo
+  cuenta las caídas (`RestClientStockClient.isRejection` no). El gestor de tokens hecho a mano lleva
+  `KeycloakHttpClients.clientCredentialsProvider`, y el `JwtDecoder`, `jwkSetRestOperations`. Hikari espera una
+  conexión 10 s y después es 503 `APP-503`. Sin `lock_timeout` global.
+- **Lo que no salió del almacén se reintenta solo, una vuelta a la vez** (`StockSyncRetryServiceImpl`, cada
+  `app.stock.sync-retry.interval`): las líneas `FAILED` o `PENDING` de partes enviados o aprobados que llevan
+  un minuto sin cambiar, nunca las `REJECTED`; para en la primera que el almacén no contesta y la vuelta
+  siguiente sigue por la de después; bajo el cerrojo de sesión de `SessionAdvisoryLock`. Un camino nuevo que
+  pida una salida usa la clave de su línea y el mismo cuerpo. Apagada en los tests
+  (`app.stock.sync-retry.enabled=false`), que la llaman.
 - **Quitar una línea de un parte es `production-write`**, no `production-delete`: su regla va antes que la
   del `DELETE` en la cadena.
 - **Los nombres y los `values` de cada evento viven en `ProductionEvents`** y en ningún otro sitio.
@@ -161,8 +180,11 @@ ejemplos de los productores pasan por el manejador real hasta la fila; lo que so
 con dos hilos a la vez, `runAtOnce`; quien escribe se fija con `actAs(usuario, roles)`),
 `MessagingContractExamplesTest` (un JSON por evento publicado), `DomainModelTest`,
 `JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`), `StockClientTest` (el contrato con
-`mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, un rechazo con su código y una caída; en
-`BusinessLayerTest` el almacén es un `FakeStockClient` `@Primary`, apagado salvo en sus casos) y los tests propios del outbox bajo
+`mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, un rechazo con su código y una caída; el
+circuito, que un rechazo no abre; y el cliente como lo arma su configuración contra un servidor local: un
+Keycloak que acepta la petición de token y no contesta, y un almacén que contesta a cuentagotas; en
+`BusinessLayerTest` el almacén es un `FakeStockClient` `@Primary`, apagado salvo en sus casos, entre ellos el
+plazo del envío y la vuelta de reintento con su cerrojo) y los tests propios del outbox bajo
 `infrastructure/messaging/outbox`. `support/PostgreSQLTestContainer` levanta `postgres:17-alpine` o usa
 `TEST_DATABASE_URL`/`TEST_DATABASE_USERNAME`/`TEST_DATABASE_PASSWORD`; sin ninguna de las dos cosas el
 test se omite.

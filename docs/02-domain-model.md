@@ -126,9 +126,17 @@ reservas: se apunta lo que se gastó.
 - **El almacén nunca falla el parte.** Las salidas se piden después de confirmar el envío, fuera de su
   transacción: si `mto-stock` no contesta la línea queda `FAILED`, y si dice que no, `REJECTED` con su código
   y su motivo. Al enviar, la pasada para en la primera línea que el almacén no contesta (las demás siguen
-  `PENDING`): esperar a cada una pasaría del tiempo que el gateway da a la petición. Se reintenta con `sync`,
-  dentro del ámbito de quien escribe. Con `app.stock.enabled=false`
-  las líneas se quedan `PENDING`.
+  `PENDING`), y toda ella tiene un plazo (`app.stock.sync.deadline`, 10 s, por debajo de los 15 s del
+  gateway): cumplido, la línea que estaba en el aire queda `FAILED` (sin respuesta: su salida pudo llegar), las
+  que no se llegaron a pedir siguen `PENDING` y la petición responde. El almacén se llama en otro hilo, y solo
+  el de la petición escribe en la base. Con `app.stock.enabled=false` las líneas se quedan `PENDING`.
+- **Lo que no salió se reintenta solo.** Cada 5 minutos (`app.stock.sync-retry.*`) una vuelta pide la salida
+  de las líneas `FAILED` o `PENDING` de partes enviados o aprobados, con la clave de su línea y el mismo
+  cuerpo: lo que el almacén ya hubiera hecho no se hace dos veces (mientras recuerde la clave, 30 días). Para
+  en la primera que el almacén no contesta y la vuelta siguiente empieza por la de después; deja en paz lo
+  cambiado en el último minuto (un parte recién enviado tiene su propia pasada), y con varias réplicas corre
+  en una sola (`SessionAdvisoryLock`, un cerrojo de aviso de sesión de PostgreSQL). Una `REJECTED` no se
+  reintenta sola: el almacén dijo que no. A mano se reintenta con `sync`, dentro del ámbito de quien escribe.
 - Lo que ya salió (`SYNCED`) no cambia ni se quita, tampoco en un parte devuelto a borrador: el material
   salió del almacén. Tampoco se quita la que se quedó sin respuesta (`FAILED`): su salida pudo llegar, y solo
   su clave lo confirma. Se quitan la que aún no se pidió y la que el almacén rechazó. Un borrador con una línea

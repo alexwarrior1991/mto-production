@@ -80,7 +80,9 @@ lecturas, tenga la vía los postes que tenga.
 material (`materialCode`, `materialName`, `unitOfMeasure`) y su `stockStatus`: `PENDING` hasta que el parte
 se envía. `POST .../submit` pide entonces la salida de cada línea y devuelve el parte con cómo fue cada una:
 `SYNCED`, `FAILED` (el almacén no contestó) o `REJECTED` (dijo que no; `stockErrorCode` y `stockError` traen
-su código y su motivo, por ejemplo `STK-001` sin existencias). El envío nunca falla por su material.
+su código y su motivo, por ejemplo `STK-001` sin existencias). El envío nunca falla por su material, ni lo
+espera más de 10 s (`app.stock.sync.deadline`): la línea sin contestar para entonces vuelve `FAILED`, las que no
+se llegaron a pedir, `PENDING`, y unas y otras se reintentan solas cada 5 minutos.
 `POST .../materials/{lineId}/sync` vuelve a pedir la salida de una línea de un parte enviado o aprobado y
 responde siempre 200 con la línea. Una línea cuyo material ya salió, o cuya salida se quedó sin respuesta, no se quita (409 `RPT-001`), ni se
 borra el borrador que la lleva.
