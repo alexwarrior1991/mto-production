@@ -127,7 +127,7 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   material de un parte sale del almacén al enviarlo, después de confirmar el envío (`DailyReportController`
   → `MaterialUsageService.syncReport`): cada paso es su transacción corta y entre ellas va la llamada. La
   salida es idempotente por su línea (`mto-production:material-usage:<id>`) y su cuerpo no cambia entre
-  intentos (sin hora; el proyecto, guardado en la línea, y sin él no se pide: la línea espera `FAILED`). Un
+  intentos (sin hora; el proyecto, guardado en la línea, y sin él no se pide: la línea espera `PENDING`). Un
   almacén que no contesta (`FAILED`) o dice que no (`REJECTED`) nunca falla el parte, y la pasada del envío para
   en la primera línea sin respuesta; lo que ya salió (`SYNCED`) no se vuelve a pedir, y ni eso ni lo que se
   quedó sin respuesta se quita (`MaterialUsageServiceImpl.requireRemovable`, que también guarda el borrado del
@@ -142,9 +142,14 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   cuenta las caídas (`RestClientStockClient.isRejection` no). El gestor de tokens hecho a mano lleva
   `KeycloakHttpClients.clientCredentialsProvider`, y el `JwtDecoder`, `jwkSetRestOperations`. Hikari espera una
   conexión 10 s y después es 503 `APP-503`. Sin `lock_timeout` global.
+- **Una línea queda en duda antes de que su salida viaje** (`MaterialUsageServiceImpl.arm`: `FAILED` con su
+  proyecto, con el parte bloqueado), y el resultado sustituye la marca. `FAILED` es «pudo salir» y no se quita
+  (`inDoubt`); lo que seguro no viajó (sin proyecto, no empezada al cumplirse el plazo, el circuito abierto:
+  `StockNotCalledException`) sigue o vuelve a `PENDING`. Un camino nuevo que pida una salida la marca antes.
 - **Lo que no salió del almacén se reintenta solo, una vuelta a la vez** (`StockSyncRetryServiceImpl`, cada
   `app.stock.sync-retry.interval`): las líneas `FAILED` o `PENDING` de partes enviados o aprobados que llevan
-  un minuto sin cambiar, nunca las `REJECTED`; para en la primera que el almacén no contesta y la vuelta
+  un minuto sin cambiar, y las `FAILED` (en duda) también de un borrador, nunca las `REJECTED`; un proyecto se
+  busca una vez por vuelta; para en la primera que el almacén no contesta y la vuelta
   siguiente sigue por la de después; bajo el cerrojo de sesión de `SessionAdvisoryLock`. Un camino nuevo que
   pida una salida usa la clave de su línea y el mismo cuerpo. Apagada en los tests
   (`app.stock.sync-retry.enabled=false`), que la llaman.

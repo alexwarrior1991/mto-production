@@ -25,16 +25,18 @@ public interface MaterialUsageRepository extends JpaRepository<MaterialUsage, UU
     }
 
     /**
-     * Las lineas que esperan al almacen: sin pedir o sin respuesta, de un parte que ya no es un borrador, y que
-     * ni ellas ni su parte han cambiado desde {@code unchangedSince} (un parte recien enviado tiene su pasada en
-     * marcha). Los estados van como parametros: un literal de enumerado contra una columna de tipo enumerado de
-     * PostgreSQL se convierte a un tipo que no existe.
+     * Las lineas que esperan al almacen: sin pedir o sin respuesta de un parte que ya no es un borrador, y las
+     * que estan en duda (sin respuesta y con su proyecto: su salida se pidio) de un borrador, que hay que
+     * confirmar aunque el parte se devolviera; y que ni ellas ni su parte han cambiado desde
+     * {@code unchangedSince} (un parte recien enviado tiene su pasada en marcha). Los estados van como
+     * parametros: un literal de enumerado contra una columna de tipo enumerado de PostgreSQL se convierte a un
+     * tipo que no existe.
      */
     @Query("""
             select usage.id as id, usage.report.id as reportId from MaterialUsage usage
-            where (usage.stockStatus = :pending or usage.stockStatus = :failed)
-              and usage.report.status <> :draft
-              and usage.updatedAt < :unchangedSince and usage.report.updatedAt < :unchangedSince
+            where usage.updatedAt < :unchangedSince and usage.report.updatedAt < :unchangedSince
+              and ((usage.report.status <> :draft and (usage.stockStatus = :pending or usage.stockStatus = :failed))
+                or (usage.report.status = :draft and usage.stockStatus = :failed and usage.stockProjectId is not null))
             """)
     List<LineRef> findRefsWaitingForStock(@Param("pending") MaterialSyncStatus pending, @Param("failed") MaterialSyncStatus failed,
                                           @Param("draft") DailyReportStatus draft, @Param("unchangedSince") Instant unchangedSince);

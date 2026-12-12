@@ -1,5 +1,6 @@
 package com.alejandro.mtoproduction.infrastructure.stock;
 
+import com.alejandro.mtoproduction.application.exception.StockNotCalledException;
 import com.alejandro.mtoproduction.application.exception.StockRejectedException;
 import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
 import com.alejandro.mtoproduction.application.service.StockClient.StockMaterial;
@@ -204,7 +205,8 @@ class StockClientTest {
         // Tercera llamada: el servidor simulado no espera nada mas, asi que si llegara fallaria el test.
         StockUnavailableException fastFailure = assertThrows(StockUnavailableException.class,
                 () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
-        assertTrue(fastFailure.getMessage().contains("unavailable"), fastFailure.getMessage());
+        // Y lo dice: lo pedido seguro que no viajo, asi que la linea no queda en duda.
+        assertInstanceOf(StockNotCalledException.class, fastFailure, fastFailure.getMessage());
         server.verify();
     }
 

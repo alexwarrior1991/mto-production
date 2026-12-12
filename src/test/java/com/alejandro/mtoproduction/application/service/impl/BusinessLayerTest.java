@@ -1861,7 +1861,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
     /**
      * Toda salida de una linea lleva el mismo cuerpo: sin el proyecto del paquete en el almacen no se pide (una
-     * salida sin proyecto repetida despues con el seria otra peticion con la misma clave), y la linea espera. Un
+     * salida sin proyecto repetida despues con el seria otra peticion con la misma clave), y la linea espera
+     * PENDING, porque seguro que no salio; el proyecto se busca una vez por pasada, no una por linea. Un
      * almacen que no contesta para la pasada en la primera linea, y una linea sin respuesta no se quita ni deja
      * borrar su parte: su salida pudo llegar. La rechazada si se quita.
      */
@@ -1880,15 +1881,18 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
             materials.syncReport(report.id());
             assertEquals(0, stock.attempts.get(), "Without its project nothing is asked");
+            assertEquals(1, stock.projectLookups.get("EP-" + ep), "One lookup of the project for the three lines of the pass");
             MaterialUsageResponse waiting = materials.sync(report.id(), first.id());
-            assertEquals(MaterialSyncStatus.FAILED, waiting.stockStatus());
+            assertEquals(MaterialSyncStatus.PENDING, waiting.stockStatus(), "It was never asked for: it did not leave");
             assertTrue(waiting.stockError().contains("EP-" + ep), waiting.stockError());
+            stockRetry.retryLinesUnchangedSince(Instant.now().plusSeconds(60));
+            assertEquals(3, stock.projectLookups.get("EP-" + ep), "And one for the whole scheduled pass");
 
             UUID project = UUID.randomUUID();
             stock.projects.put("EP-" + ep, project);
             stock.down = true;
             materials.syncReport(report.id());
-            assertEquals(1, stock.attempts.get(), "The pass stops at the first line the warehouse does not answer");
+            assertEquals(1, attemptsOf(List.of(first, second, third)), "The pass stops at the first line the warehouse does not answer");
 
             stock.down = false;
             assertEquals(MaterialSyncStatus.SYNCED, materials.sync(report.id(), first.id()).stockStatus());
@@ -1902,7 +1906,9 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             reports.reject(report.id(), "Falta el avance");
             actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
             materials.delete(report.id(), second.id());
-            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), third.id()), "It may have left: only its key says");
+            ReportRuleException inDoubt = assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), third.id()),
+                    "It may have left: only its key says");
+            assertTrue(inDoubt.getMessage().contains("asked again automatically"), inDoubt.getMessage());
             assertThrows(ReportRuleException.class, () -> reports.delete(report.id()));
             assertEquals(2, reports.findById(report.id()).materials().size());
         } finally {
@@ -1967,6 +1973,74 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         } finally {
             stock.hang.countDown();
             materialsImpl.setDeadline(usual);
+            stock.reset(false);
+        }
+    }
+
+    /**
+     * Una linea queda en duda ANTES de que su salida viaje: mientras el almacen la tiene en el aire ya no se
+     * puede quitar, ni borrar su parte, aunque el parte vuelva a borrador entre medias. Sin esa marca, el material
+     * saldria y no quedaria linea. Lo que seguro no viajo (el circuito abierto no llamo) vuelve a PENDING y si se
+     * quita. Y la linea en duda de un parte devuelto a borrador la liquida la vuelta programada, con la misma
+     * clave; la que solo estaba pendiente en ese borrador no se pide.
+     */
+    @Test
+    void aLineIsInDoubtBeforeItsOutputTravelsAndWhatNeverTravelledIsNot() throws Exception {
+        stock.reset(true);
+        try {
+            long ep = randomId();
+            UUID team = constructionTeam(ep);
+            UUID project = UUID.randomUUID();
+            stock.projects.put("EP-" + ep, project);
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            DailyReportResponse report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Solo acopio"));
+            UUID flying = UUID.randomUUID();
+            MaterialUsageResponse line = materials.add(report.id(), new MaterialUsageRequest(flying, UUID.randomUUID(), BigDecimal.TEN, null));
+            MaterialUsageResponse notCalled = materials.add(report.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+            reports.submit(report.id());
+            stock.hangOn = flying;
+            stock.notCalled.add(notCalled.materialId());
+
+            java.util.concurrent.CompletableFuture<Void> pass = java.util.concurrent.CompletableFuture.runAsync(() -> materials.syncReport(report.id()));
+            awaitUntil(() -> stock.attemptsOf(flying) == 1);
+            assertEquals(MaterialSyncStatus.FAILED, linesOf(report.id()).get(line.id()).stockStatus(), "In doubt while its output is in the air");
+            actAsSupervisor();
+            reports.reject(report.id(), "Falta el avance");
+            actAs("equipo.jefe", SecurityRoles.PRODUCTION_WRITE, SecurityRoles.PRODUCTION_DELETE);
+            assertThrows(ReportRuleException.class, () -> materials.delete(report.id(), line.id()), "Its output is travelling");
+            assertThrows(ReportRuleException.class, () -> reports.delete(report.id()));
+
+            stock.hang.countDown();
+            pass.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            Map<UUID, MaterialUsageResponse> lines = linesOf(report.id());
+            assertEquals(MaterialSyncStatus.SYNCED, lines.get(line.id()).stockStatus(), "The answer replaces the mark");
+            assertEquals(MaterialSyncStatus.PENDING, lines.get(notCalled.id()).stockStatus(), "The open circuit never called: it did not leave");
+            assertEquals(0, stock.outputs.stream().filter(output -> output.materialId().equals(notCalled.materialId())).count());
+            materials.delete(report.id(), notCalled.id());
+
+            // Otro parte: una linea sin respuesta y otra sin pedir, y el parte vuelve a borrador.
+            DailyReportResponse returned = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, "Solo acopio"));
+            MaterialUsageResponse doubtful = materials.add(returned.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN, null));
+            MaterialUsageResponse untouched = materials.add(returned.id(), new MaterialUsageRequest(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.ONE, null));
+            reports.submit(returned.id());
+            stock.unanswered.add(doubtful.materialId());
+            materials.syncReport(returned.id());
+            actAsSupervisor();
+            reports.reject(returned.id(), "Falta el avance");
+            stock.unanswered.clear();
+
+            stockRetry.retryLinesUnchangedSince(Instant.now().plusSeconds(60));
+
+            lines = linesOf(returned.id());
+            assertEquals(MaterialSyncStatus.SYNCED, lines.get(doubtful.id()).stockStatus(), "What may have left is confirmed, draft or not");
+            List<FakeStockClient.Output> confirmed = stock.outputs.stream().filter(output -> output.materialId().equals(doubtful.materialId())).toList();
+            assertEquals(1, confirmed.size());
+            assertEquals("mto-production:material-usage:" + doubtful.id(), confirmed.getFirst().idempotencyKey());
+            assertEquals(project, confirmed.getFirst().projectId());
+            assertEquals(MaterialSyncStatus.PENDING, lines.get(untouched.id()).stockStatus());
+            assertEquals(0, stock.attemptsOf(untouched.materialId()), "Nothing new of a draft leaves the warehouse");
+        } finally {
+            stock.hang.countDown();
             stock.reset(false);
         }
     }
@@ -2207,6 +2281,10 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         final java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
         /** Las salidas pedidas de cada material, salgan o no. */
         final Map<UUID, Integer> attemptsByMaterial = new java.util.concurrent.ConcurrentHashMap<>();
+        /** Los materiales para los que el circuito esta abierto: ni se llama. */
+        final Set<UUID> notCalled = java.util.concurrent.ConcurrentHashMap.newKeySet();
+        /** Cuantas veces se ha buscado cada proyecto. */
+        final Map<String, Integer> projectLookups = new java.util.concurrent.ConcurrentHashMap<>();
         /** Los materiales para los que el almacen no contesta. */
         final Set<UUID> unanswered = java.util.concurrent.ConcurrentHashMap.newKeySet();
         /** El material cuya salida se queda esperando hasta que se suelte {@code hang}, y entonces sale. */
@@ -2220,6 +2298,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         void reset(boolean on) {
             attemptsByMaterial.clear();
             unanswered.clear();
+            notCalled.clear();
+            projectLookups.clear();
             hang.countDown();
             hangOn = null;
             hang = new CountDownLatch(1);
@@ -2243,12 +2323,16 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
         @Override
         public Optional<UUID> findProjectIdByCode(String code) {
+            projectLookups.merge(code, 1, Integer::sum);
             return Optional.ofNullable(projects.get(code));
         }
 
         @Override
         public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
                            String idempotencyKey) {
+            if (notCalled.contains(materialId)) {
+                throw new com.alejandro.mtoproduction.application.exception.StockNotCalledException("mto-stock was not called: its circuit is open", null);
+            }
             attempts.incrementAndGet();
             attemptsByMaterial.merge(materialId, 1, Integer::sum);
             if (materialId.equals(hangOn)) {

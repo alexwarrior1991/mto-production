@@ -17,7 +17,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -86,12 +89,14 @@ class StockSyncRetryServiceImpl implements StockSyncRetryService {
         }
         waiting.sort(Comparator.comparing(LineRef::getId));
         int start = firstAfter(waiting, lastAttempted.get());
+        // Un proyecto se busca una vez por vuelta, no una por linea que lo espera.
+        Map<Long, Optional<UUID>> projects = new HashMap<>();
         int synced = 0;
         for (int offset = 0; offset < waiting.size(); offset++) {
             LineRef line = waiting.get((start + offset) % waiting.size());
             lastAttempted.set(line.getId());
             try {
-                MaterialUsageServiceImpl.Retried retried = materialUsageService.retry(line.getReportId(), line.getId());
+                MaterialUsageServiceImpl.Retried retried = materialUsageService.retry(line.getReportId(), line.getId(), projects);
                 if (retried.status() == MaterialSyncStatus.SYNCED) {
                     synced++;
                 }

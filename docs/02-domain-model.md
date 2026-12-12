@@ -122,7 +122,13 @@ reservas: se apunta lo que se gastó.
   veces. El proyecto se guarda en la línea en cuanto se encuentra, y **sin él no se pide la salida**: el
   cuerpo tiene que ser el mismo en cada reintento, y una salida sin proyecto repetida después con él sería otra
   petición con la misma clave (409 `IDEM-001` del almacén, con el material quizá ya fuera). `mto-stock` crea
-  ese proyecto al recibir el paquete; mientras no lo tenga, la línea espera (`FAILED`, con su motivo).
+  ese proyecto al recibir el paquete; mientras no lo tenga, la línea espera `PENDING`, con su motivo: seguro
+  que no salió, y se puede quitar. El proyecto se busca una vez por pasada, no una por línea.
+- **Una línea queda en duda antes de que su salida viaje.** Justo antes de pedirla, con su parte bloqueado,
+  la línea se marca `FAILED` con su proyecto, y la respuesta del almacén sustituye la marca. Así una salida
+  que pudo viajar nunca se queda sin su línea, pase lo que pase entre medias: el plazo, el parte devuelto a
+  borrador, el proceso que muere. `FAILED` es solo eso, «pudo salir»: lo que seguro no viajó (sin proyecto
+  todavía, no empezada al cumplirse el plazo, el circuito abierto que ni llamó) sigue o vuelve a `PENDING`.
 - **El almacén nunca falla el parte.** Las salidas se piden después de confirmar el envío, fuera de su
   transacción: si `mto-stock` no contesta la línea queda `FAILED`, y si dice que no, `REJECTED` con su código
   y su motivo. Al enviar, la pasada para en la primera línea que el almacén no contesta (las demás siguen
@@ -132,7 +138,9 @@ reservas: se apunta lo que se gastó.
   el de la petición escribe en la base. Con `app.stock.enabled=false` las líneas se quedan `PENDING`.
 - **Lo que no salió se reintenta solo.** Cada 5 minutos (`app.stock.sync-retry.*`) una vuelta pide la salida
   de las líneas `FAILED` o `PENDING` de partes enviados o aprobados, con la clave de su línea y el mismo
-  cuerpo: lo que el almacén ya hubiera hecho no se hace dos veces (mientras recuerde la clave, 30 días). Para
+  cuerpo: lo que el almacén ya hubiera hecho no se hace dos veces (mientras recuerde la clave, 30 días). Las
+  `FAILED` (en duda) se confirman también en un parte devuelto a borrador: ya se pidieron, y sin eso nadie
+  las liquidaría antes de que el almacén olvide su clave; las `PENDING` de un borrador no se piden. Para
   en la primera que el almacén no contesta y la vuelta siguiente empieza por la de después; deja en paz lo
   cambiado en el último minuto (un parte recién enviado tiene su propia pasada), y con varias réplicas corre
   en una sola (`SessionAdvisoryLock`, un cerrojo de aviso de sesión de PostgreSQL). Una `REJECTED` no se
