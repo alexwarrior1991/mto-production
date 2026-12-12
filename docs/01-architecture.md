@@ -38,6 +38,32 @@ Hilos virtuales activos (`SPRING_THREADS_VIRTUAL_ENABLED`): el límite es el poo
 `SPRING_TASK_SCHEDULING_POOL_SIZE`), con hilos virtuales o sin ellos, porque el planificador de Boot corre
 todos los `fixedDelay` en un solo hilo y un relay que esperaba al broker paraba a los demás.
 `outbox-dispatch` sigue siendo un hilo de plataforma a propósito.
+Una petición espera una conexión como mucho `spring.datasource.hikari.connection-timeout`
+(`DATABASE_POOL_CONNECTION_TIMEOUT`, 10000 ms, por debajo de los 15 s del gateway; el valor por defecto de
+Hikari son 30 s): pasado, 503 `APP-503` con `Retry-After`, en vez de seguir esperando, y confirmando,
+después de que el gateway haya contestado 504 por ella.
+
+## Las llamadas a Keycloak y sus plazos
+
+Nada espera a Keycloak sin plazo, ni más que el gateway (15 s):
+
+| Llamada | Plazo | Property (variable) |
+|---|---|---|
+| El JWK Set con el que se validan los JWT (perezoso, cacheado por Spring Security) | conexión 2 s, lectura 3 s (por defecto son 30 s + 30 s) | `app.keycloak.http.jwk-set-connect-timeout`, `jwk-set-read-timeout` (`KEYCLOAK_JWK_SET_*`) |
+| El token de `mto-production-svc` (`client_credentials`) | conexión 2 s, la respuesta entera 5 s (el cliente por defecto de Spring Security **no** tiene plazo) | `app.keycloak.http.token-connect-timeout`, `token-read-timeout` (`KEYCLOAK_TOKEN_*`) |
+
+`KeycloakHttpClients` (el mismo de `mto-resources`) los construye como Spring Security construye los suyos
+(los mismos conversores y el manejador de errores de OAuth2 para el token, el mismo `RestTemplate` para el
+JWK Set) y solo añade los plazos; un plazo a cero impide arrancar. Un token que no llega a tiempo es un
+`OAuth2AuthorizationException`, que `RestClientStockClient` da como almacén no disponible: la línea queda
+`FAILED` y se reintenta. Un JWK Set que no se puede descargar es un 401 para esa petición, como antes, solo
+que antes: `withJwkSetUri` no expone la tolerancia a caídas de Nimbus, así que no la hay.
+
+Sin `lock_timeout` global, a propósito. Las esperas en cerrojos son parte de las reglas (toda escritura
+sobre un parte empieza por su fila bloqueada, los metros de un cantón se cuentan con la suya, el turno de
+los hitos de un paquete) y duran lo que una escritura corta; el outbox y el inbox reclaman con
+`skip locked`. Un plazo global convertiría una escritura que esperó a otra en un error que el cliente tendría
+que repetir. Lo que acota una petición es el plazo de conexión de arriba y el gateway.
 
 ## Puertos
 

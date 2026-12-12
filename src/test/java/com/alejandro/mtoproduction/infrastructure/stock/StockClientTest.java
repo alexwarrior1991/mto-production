@@ -3,21 +3,42 @@ package com.alejandro.mtoproduction.infrastructure.stock;
 import com.alejandro.mtoproduction.application.exception.StockRejectedException;
 import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
 import com.alejandro.mtoproduction.application.service.StockClient.StockMaterial;
+import com.alejandro.mtoproduction.configuration.security.KeycloakHttpProperties;
+import com.alejandro.mtoproduction.configuration.stock.StockClientConfiguration;
+import com.alejandro.mtoproduction.configuration.stock.StockProperties;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.support.DefaultListableBeanFactory;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.client.InMemoryOAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.OAuth2AuthorizedClientService;
+import org.springframework.security.oauth2.client.registration.ClientRegistration;
+import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
+import org.springframework.security.oauth2.core.AuthorizationGrantType;
+import org.springframework.security.oauth2.core.OAuth2AuthorizationException;
 import org.springframework.test.json.JsonCompareMode;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 import java.math.BigDecimal;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
@@ -115,5 +136,97 @@ class StockClientTest {
                 () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
         assertTrue(account.getMessage().contains("403"), account.getMessage());
         server.verify();
+    }
+
+    /**
+     * Un Keycloak que acepta la conexion y no contesta al pedirle el token: el cliente de token por defecto de
+     * Spring Security no tiene plazo y dejaba colgado a quien enviaba un parte. Con el plazo de
+     * {@code app.keycloak.http.token-read-timeout} es una caida del almacen: la linea queda FAILED y se reintenta.
+     */
+    @Test
+    void aKeycloakThatAcceptsTheTokenRequestAndNeverAnswersIsStockUnavailableWithinTheTimeout() throws Exception {
+        try (ServerSocket mute = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            String keycloak = "http://127.0.0.1:" + mute.getLocalPort();
+            RestClientStockClient wired = wiredClient(keycloak, keycloak + "/realms/mto/protocol/openid-connect/token");
+
+            StockUnavailableException down = assertTimeoutPreemptively(Duration.ofSeconds(5),
+                    () -> assertThrows(StockUnavailableException.class, () -> wired.findMaterialById(MATERIAL)),
+                    "The token request has no timeout");
+
+            assertInstanceOf(OAuth2AuthorizationException.class, down.getCause(), "It is the token request that timed out");
+        }
+    }
+
+    /**
+     * El cliente de token con plazo sigue siendo el de OAuth2: manda el formulario de client_credentials con el
+     * secreto en Basic, lee la respuesta de token (el Bearer sale hacia mto-stock), y convierte un 400 de OAuth2
+     * en su error, que aqui es una caida del almacen y no un rechazo.
+     */
+    @Test
+    void theTokenClientWithTimeoutsStillSpeaksOAuth2AndTheTokenTravelsAsBearer() throws Exception {
+        List<String> tokenRequests = new CopyOnWriteArrayList<>();
+        List<String> bearers = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/realms/mto/protocol/openid-connect/token", exchange -> {
+            tokenRequests.add(exchange.getRequestHeaders().getFirst("Content-Type") + "|" + exchange.getRequestHeaders().getFirst("Authorization")
+                    + "|" + new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"access_token\":\"the-token\",\"token_type\":\"Bearer\",\"expires_in\":300}");
+        });
+        server.createContext("/realms/disabled/token", exchange -> respond(exchange, 400,
+                "{\"error\":\"unauthorized_client\",\"error_description\":\"Client not enabled to retrieve service account\"}"));
+        server.createContext("/api/v1/inventory/materials/", exchange -> {
+            bearers.add(exchange.getRequestHeaders().getFirst("Authorization"));
+            respond(exchange, 200, "{\"id\":\"" + MATERIAL + "\",\"code\":\"HA-25\",\"name\":\"Hormigon HA-25\",\"unitOfMeasure\":\"m3\",\"active\":true}");
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+
+            Optional<StockMaterial> material = wiredClient(base, base + "/realms/mto/protocol/openid-connect/token").findMaterialById(MATERIAL);
+
+            assertEquals("HA-25", material.orElseThrow().code());
+            assertEquals(List.of("Bearer the-token"), bearers);
+            assertEquals(1, tokenRequests.size());
+            assertTrue(tokenRequests.getFirst().startsWith("application/x-www-form-urlencoded"), tokenRequests.getFirst());
+            assertTrue(tokenRequests.getFirst().contains("|Basic "), tokenRequests.getFirst());
+            assertTrue(tokenRequests.getFirst().endsWith("grant_type=client_credentials"), tokenRequests.getFirst());
+
+            // Un 400 con el error de OAuth2 lo lee OAuth2ErrorResponseErrorHandler: llega su codigo.
+            StockUnavailableException disabled = assertThrows(StockUnavailableException.class,
+                    () -> wiredClient(base, base + "/realms/disabled/token").findMaterialById(MATERIAL));
+            assertEquals("unauthorized_client", assertInstanceOf(OAuth2AuthorizationException.class, disabled.getCause()).getError()
+                    .getErrorCode(), "The OAuth2 error handler is still there");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** El cliente como lo arma la configuracion real, con su gestor de tokens, contra ese servidor y con plazos de test. */
+    private static RestClientStockClient wiredClient(String stockUrl, String tokenUri) {
+        ClientRegistration registration = ClientRegistration.withRegistrationId("mto-services")
+                .clientId("mto-production-svc")
+                .clientSecret("not-a-secret")
+                .authorizationGrantType(AuthorizationGrantType.CLIENT_CREDENTIALS)
+                .tokenUri(tokenUri)
+                .build();
+        ClientRegistrationRepository registrations = new InMemoryClientRegistrationRepository(registration);
+        DefaultListableBeanFactory beans = new DefaultListableBeanFactory();
+        beans.registerSingleton("registrations", registrations);
+        beans.registerSingleton("authorizedClients", new InMemoryOAuth2AuthorizedClientService(registrations));
+        Duration timeout = Duration.ofMillis(300);
+        StockClientConfiguration configuration = new StockClientConfiguration();
+        return configuration.stockClient(configuration.stockRestClient(RestClient.builder(),
+                new StockProperties(true, stockUrl, "mto-services", Duration.ofSeconds(2), Duration.ofSeconds(2)),
+                new KeycloakHttpProperties(timeout, timeout, timeout, timeout),
+                beans.getBeanProvider(ClientRegistrationRepository.class), beans.getBeanProvider(OAuth2AuthorizedClientService.class)));
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange, int status, String json) throws java.io.IOException {
+        byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, body.length);
+        try (exchange) {
+            exchange.getResponseBody().write(body);
+        }
     }
 }

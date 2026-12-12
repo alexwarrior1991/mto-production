@@ -103,6 +103,17 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
                 handlers.stream().map(handler -> handler.sourceService() + ":" + handler.entityName()).collect(Collectors.toSet()));
     }
 
+    /**
+     * Lo que una peticion espera una conexion del pool queda por debajo de los 15 s del gateway (el valor por
+     * defecto de Hikari son 30 s): pasado, 503 {@code APP-503}.
+     */
+    @Test
+    void aRequestWaitsForAPoolConnectionLessThanTheGatewayWaitsForIt() throws Exception {
+        com.zaxxer.hikari.HikariDataSource pool = context.getBean(javax.sql.DataSource.class).unwrap(com.zaxxer.hikari.HikariDataSource.class);
+
+        assertEquals(10_000, pool.getConnectionTimeout());
+    }
+
     @Test
     void requestsRunOnVirtualThreads() throws Exception {
         HttpResponse<String> response = HttpClient.newBuilder().proxy(HttpClient.Builder.NO_PROXY).build()

@@ -53,6 +53,12 @@ infraestructura (`cp .env.example .env`, y `docker compose up -d --build`).
 - Usuarios de desarrollo (contraseña `local`): `produccion.lector`, `produccion.encargado`,
   `produccion.responsable`.
 
+Nada espera a Keycloak ni a una conexión de la base más que los 15 s del gateway
+(`docs/01-architecture.md`, *Las llamadas a Keycloak y sus plazos*): el token de la cuenta de servicio
+(`KEYCLOAK_TOKEN_CONNECT_TIMEOUT`/`KEYCLOAK_TOKEN_READ_TIMEOUT`, 2 s / 5 s), el JWK Set
+(`KEYCLOAK_JWK_SET_CONNECT_TIMEOUT`/`KEYCLOAK_JWK_SET_READ_TIMEOUT`, 2 s / 3 s) y el pool
+(`DATABASE_POOL_CONNECTION_TIMEOUT`, 10000 ms, y después 503 `APP-503`).
+
 ## Carga inicial
 
 Tras desplegarlo por primera vez, lo que ya existía en los productores se trae republicándolo allí: los

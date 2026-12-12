@@ -1,5 +1,7 @@
 package com.alejandro.mtoproduction.configuration.stock;
 
+import com.alejandro.mtoproduction.configuration.security.KeycloakHttpClients;
+import com.alejandro.mtoproduction.configuration.security.KeycloakHttpProperties;
 import com.alejandro.mtoproduction.infrastructure.stock.RestClientStockClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,10 +26,13 @@ import org.springframework.web.client.RestClient;
  *
  * <p>La autenticacion es la cuenta de servicio {@code mto-production-svc} (client_credentials): el token
  * representa a este servicio, no a una persona. El gestor de clientes se construye aqui y no se pide al
- * contexto: el que registra Spring Security por defecto esta ligado a la peticion HTTP.</p>
+ * contexto: el que registra Spring Security por defecto esta ligado a la peticion HTTP. Su peticion de token
+ * lleva plazo ({@link KeycloakHttpClients#clientCredentialsProvider}): la de por defecto no tiene ninguno, y un
+ * Keycloak que acepta la conexion y no contesta dejaba colgado a quien enviaba un parte. Vencido, es un
+ * {@code OAuth2AuthorizationException}, que el cliente da como almacen no disponible.</p>
  */
 @Configuration
-@EnableConfigurationProperties(StockProperties.class)
+@EnableConfigurationProperties({StockProperties.class, KeycloakHttpProperties.class})
 @ConditionalOnProperty(prefix = "app.stock", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class StockClientConfiguration {
 
@@ -36,7 +41,7 @@ public class StockClientConfiguration {
     static final String SERVICE_PRINCIPAL = "mto-production";
 
     @Bean
-    public RestClient stockRestClient(RestClient.Builder builder, StockProperties properties,
+    public RestClient stockRestClient(RestClient.Builder builder, StockProperties properties, KeycloakHttpProperties httpProperties,
                                       ObjectProvider<ClientRegistrationRepository> clientRegistrations,
                                       ObjectProvider<OAuth2AuthorizedClientService> authorizedClients) {
         SimpleClientHttpRequestFactory requests = new SimpleClientHttpRequestFactory();
@@ -46,7 +51,7 @@ public class StockClientConfiguration {
         ClientRegistrationRepository registrations = clientRegistrations.getIfAvailable();
         OAuth2AuthorizedClientService clients = authorizedClients.getIfAvailable();
         OAuth2AuthorizedClientManager manager = registrations == null || clients == null ? null
-                : new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, clients);
+                : authorizedClientManager(registrations, clients, httpProperties);
         if (manager == null) {
             LOGGER.warn("No OAuth2 client registration is configured: calls to mto-stock will go out without a bearer token");
         } else {
@@ -62,6 +67,15 @@ public class StockClientConfiguration {
             });
         }
         return stockBuilder.build();
+    }
+
+    private static OAuth2AuthorizedClientManager authorizedClientManager(ClientRegistrationRepository registrations,
+                                                                         OAuth2AuthorizedClientService clients,
+                                                                         KeycloakHttpProperties httpProperties) {
+        AuthorizedClientServiceOAuth2AuthorizedClientManager manager =
+                new AuthorizedClientServiceOAuth2AuthorizedClientManager(registrations, clients);
+        manager.setAuthorizedClientProvider(KeycloakHttpClients.clientCredentialsProvider(httpProperties));
+        return manager;
     }
 
     @Bean

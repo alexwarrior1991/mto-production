@@ -115,6 +115,7 @@ Todos con la misma forma, la de `mto-resources` y `mto-maintenance`, que las dos
 | `SCP-403` | 403 | El parte es de un equipo fuera del ámbito de quien escribe |
 | `CON-001` | 409 | Versión vieja: otra persona guardó antes |
 | `VAL-001` | 400 | Petición no válida |
+| `APP-503` | 503 | La base no dio una conexión a tiempo (10 s); transitorio, con `Retry-After` |
 | `<AGR>-404` | 404 | No existe: `RPT` (parte), `PRG` (línea), `WRN` (cantón), `WAC` (actividad), `TGT` (objetivo), `ELM` (elemento), `PTM` (equipo). Prefijos propios, que no repiten los de otros servicios (`ACT-404` es de `mto-notification`, `TEA-*` y `MAT-*` de `mto-maintenance`) |
 | `WRN-409` | 409 | Ya hay un cantón con ese código en esa vía |
 
