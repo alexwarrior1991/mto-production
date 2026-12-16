@@ -43,6 +43,11 @@ Una petición espera una conexión como mucho `spring.datasource.hikari.connecti
 Hikari son 30 s): pasado, 503 `APP-503` con `Retry-After`, en vez de seguir esperando, y confirmando,
 después de que el gateway haya contestado 504 por ella.
 
+La conexión con el broker también se abre con plazo: `spring.rabbitmq.connection-timeout`
+(`SPRING_RABBITMQ_CONNECTION_TIMEOUT`, 5 s) en vez de los 60 s que el cliente de RabbitMQ espera por defecto a un
+host que no enruta (su saludo AMQP con un broker que acepta y no contesta ya se corta a los 10 s). Lo esperan el
+relay del outbox y los contenedores de listeners al reconectar, nunca una petición.
+
 ## Las llamadas a Keycloak y sus plazos
 
 Nada espera a Keycloak sin plazo, ni más que el gateway (15 s):
