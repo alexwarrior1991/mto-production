@@ -10,6 +10,7 @@ import com.alejandro.mtoproduction.infrastructure.messaging.outbox.MessageContex
 import com.alejandro.mtoproduction.infrastructure.messaging.rabbitmq.ProductionRabbitMqNames;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReport;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportVehicle;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ProductionTeam;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.TeamPerson;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkActivity;
@@ -70,7 +71,7 @@ class MessagingContractExamplesTest {
         report.setStatus(DailyReportStatus.SUBMITTED);
         report.setSubmittedBy("produccion.encargado");
         check("daily-report-submitted.json", "b1000000-0000-4000-8000-000000000001", FOREMAN,
-                ProductionEvents.dailyReport(report, 12, 5, new BigDecimal("40.00"), ProductionEvents.SUBMITTED));
+                ProductionEvents.dailyReport(report, 12, 5, new BigDecimal("40.00"), vehicles(report), ProductionEvents.SUBMITTED));
     }
 
     @Test
@@ -80,7 +81,7 @@ class MessagingContractExamplesTest {
         report.setSubmittedBy("produccion.encargado");
         report.setApprovedBy("produccion.responsable");
         check("daily-report-approved.json", "b1000000-0000-4000-8000-000000000002", MANAGER,
-                ProductionEvents.dailyReport(report, 12, 5, new BigDecimal("40.00"), ProductionEvents.APPROVED));
+                ProductionEvents.dailyReport(report, 12, 5, new BigDecimal("40.00"), vehicles(report), ProductionEvents.APPROVED));
     }
 
     /** Rechazado vuelve a borrador con su motivo: es lo que lee el jefe del equipo, a quien va el aviso. */
@@ -92,7 +93,7 @@ class MessagingContractExamplesTest {
         report.setRejectedBy("produccion.responsable");
         report.setRejectionReason("Faltan los macizos del poste 68-2.05 al 68-2.11");
         check("daily-report-rejected.json", "b1000000-0000-4000-8000-000000000003", MANAGER,
-                ProductionEvents.dailyReport(report, 12, 4, new BigDecimal("30.50"), ProductionEvents.REJECTED));
+                ProductionEvents.dailyReport(report, 12, 4, new BigDecimal("30.50"), vehicles(report), ProductionEvents.REJECTED));
     }
 
     /** Una actividad terminada en una via. */
@@ -125,13 +126,22 @@ class MessagingContractExamplesTest {
         return report;
     }
 
+    /** Con que se trabajo: el vehiculo principal del equipo y una furgoneta. */
+    private static List<DailyReportVehicle> vehicles(DailyReport report) {
+        return List.of(
+                DailyReportVehicle.builder().report(report).vehicleId(UUID.fromString("f0000000-0000-4000-8000-000000000007"))
+                        .vehicleCode("RR-07").vehicleName("Unimog 7").build(),
+                DailyReportVehicle.builder().report(report).vehicleId(UUID.fromString("f0000000-0000-4000-8000-000000000002"))
+                        .vehicleCode("VAN-02").vehicleName(null).build());
+    }
+
     private static ProductionTeam team() {
         ProductionTeam team = instantiate(ProductionTeam.class);
         ReflectionTestUtils.setField(team, "id", UUID.fromString("d0000000-0000-4000-8000-000000000021"));
         ReflectionTestUtils.setField(team, "code", "C-01");
         ReflectionTestUtils.setField(team, "name", "Construccion 1");
         ReflectionTestUtils.setField(team, "leader", new TeamPerson(UUID.fromString("c0000000-0000-4000-8000-000000000021"), "PER-000021",
-                "Itai Golan", "construccion.jefe", "TEAM_LEADER"));
+                "Itai Golan", "construccion.jefe", "TEAM_LEADER", "6f1b1c8e-0000-4000-8000-000000000061"));
         return team;
     }
 

@@ -21,6 +21,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V11__create_track_station` | `track_station (track_id, station_id)`: todas las estaciones por las que pasa cada vía, que escribe el manejador de perfiles con `track.stationIds`; antes solo se guardaba la primera. Sin auditar ni entidad: SQL nativo |
 | `V12__add_catenary_system_applicabilities` | `CONVENTIONAL` y `RIGID` en `work_applicability`. En su propia migración: PostgreSQL no deja usar un valor de enumerado en la transacción que lo añade |
 | `V13__add_catenary_systems` | El enumerado `wire_system` y `wire_run.system` (por defecto `FLEXIBLE`; también en `_aud`); `work_element.rigid`; `work_activity.wire_systems` (y `_aud`), con su `CHECK` (lo lleva una actividad de cantón, y solo ella); el izado y el vestido de poste y las actividades de ménsula pasan a `CONVENTIONAL`; y cinco actividades nuevas: `RIGID_SUPPORT`, `RIGID_BAR_ASSEMBLY`, `RIGID_CONTACT_WIRE`, `FEEDER_CABLE` y `RETURN_CABLE` |
+| `V15__add_vehicles_to_teams_and_reports` | `production_team.vehicles` (`jsonb`, `[{id, code, main}]`; los equipos ya guardados, sin ninguno hasta su siguiente evento); `fleet_vehicle`, la foto mínima de la flota de `mto-resources`; y `daily_report_vehicle` con su gemela `_aud` y sus índices |
 | `V14__add_support_type_to_work_element` | `work_element.support_type_code`: el tipo de soporte del perfil tal como llega; lo usa la propuesta de cantones para no partir un tramo de rígida en un perfil que no dice el suyo |
 
 ## Tablas
@@ -28,11 +29,13 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | Tabla | Qué guarda | Quién la escribe | Auditada |
 |---|---|---|---|
 | `work_element` | Un perfil, una ménsula, un seccionador o un aislador de `mto-configuration`. Único `(type, source_entity_id)` | Los manejadores de datos maestros, SQL nativo con `source_sequence_number` | no |
-| `production_team` | Un equipo de construcción de `mto-resources`, con su mismo id. Sus personas en `jsonb`, sus paquetes en `bigint[]` y `usernames` (índice GIN) para el ámbito | El manejador de sus eventos, SQL nativo con su marca | no |
+| `production_team` | Un equipo de construcción de `mto-resources`, con su mismo id. Sus personas y sus vehículos en `jsonb`, sus paquetes en `bigint[]` y `usernames` (índice GIN) para el ámbito | El manejador de sus eventos, SQL nativo con su marca | no |
 | `work_activity` | El catálogo de actividades. `code` único e inmutable | La API (`PATCH` por código) | sí |
 | `wire_run` | Un cantón. Único `(track_id, code)`; `end_kp >= start_kp`, `length_m > 0` | La API | sí |
 | `daily_report` | Un parte: equipo, fecha, turno, paquete, estado. Único `(team_id, report_date, shift)`; código `PR-000001` de `daily_report_code_seq` | La API | sí |
 | `daily_report_person` | Quién trabajó y cuántas horas, copiado del equipo. Único `(report_id, person_id)` | La API | sí |
+| `daily_report_vehicle` | Con qué vehículos se trabajó: su id de `mto-resources`, su código y su nombre de ese día, copiados del equipo. Único `(report_id, vehicle_id)` | La API | sí |
+| `fleet_vehicle` | Un vehículo de `mto-resources`, con su mismo id: código, nombre, modelo, movilidad, activo, disponible y estado (texto, no enumerados de aquí) | El manejador de sus eventos, SQL nativo con su marca | no |
 | `progress_entry` | Una línea: actividad + elemento **o** cantón + cantidad. `CHECK` de que es uno de los dos | La API | sí |
 | `material_usage` | El material gastado en un parte: ids de `mto-stock` (material, almacén, proyecto) sin clave ajena, una copia del código, el nombre y la unidad, la cantidad (`numeric(19,6)`) y `stock_status` | La API y el resultado de cada salida | sí |
 | `activity_target` | Inicio y fin previstos de una actividad en un paquete. Único `(execution_package_id, activity_id)` | La API | sí |
@@ -62,7 +65,7 @@ un perfil propaga.
 | Lo que ve la persona | código de secuencia (`PR-000001`) o código propio | Nunca `MAX + 1` |
 | Vía, EP, estación de `mto-configuration` | `bigint` sin clave ajena | Allí son `Long` |
 | `work_element` | `uuid` propio + único `(type, source_entity_id)` | El id de `mto-configuration` se repite entre perfil, ménsula, seccionador y aislador |
-| Equipos y personas de `mto-resources` | su mismo `uuid` como clave primaria | El mismo id en los dos lados |
+| Equipos, personas y vehículos de `mto-resources` | su mismo `uuid` como clave primaria | El mismo id en los dos lados |
 | Material, almacén, proyecto de `mto-stock` | `uuid` sin clave ajena | Allí son UUID |
 
 ## Reglas que decide la base

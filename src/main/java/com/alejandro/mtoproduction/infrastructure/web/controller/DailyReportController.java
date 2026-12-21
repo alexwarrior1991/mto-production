@@ -11,6 +11,7 @@ import com.alejandro.mtoproduction.application.dto.report.ProgressEntriesRequest
 import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
 import com.alejandro.mtoproduction.application.dto.report.RejectRequest;
 import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
+import com.alejandro.mtoproduction.application.dto.report.ReportVehiclesRequest;
 import com.alejandro.mtoproduction.application.dto.material.MaterialUsageRequest;
 import com.alejandro.mtoproduction.application.dto.material.MaterialUsageResponse;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
@@ -58,7 +59,7 @@ public class DailyReportController {
     private final MaterialUsageService materialService;
 
     @Operation(summary = "Create daily report", description = "Of a construction team, a date and a shift, in one of the team's "
-            + "execution packages. Born as a draft with the crew of the team at 8 hours each. 409 RPT-001 when the team already has "
+            + "execution packages. Born as a draft with the crew of the team at 8 hours each and the vehicles of the team. 409 RPT-001 when the team already has "
             + "one for that date and shift; 403 SCP-403 when the team is out of the scope of whoever writes.")
     @PostMapping
     public ResponseEntity<DailyReportResponse> create(@Valid @RequestBody DailyReportRequest request) {
@@ -96,7 +97,7 @@ public class DailyReportController {
         return ResponseEntity.ok(reportService.search(search, teamId, executionPackageId, status, shift, from, to, pageable));
     }
 
-    @Operation(summary = "Delete daily report", description = "A draft, with its people and its lines.")
+    @Operation(summary = "Delete daily report", description = "A draft, with its people, its vehicles and its lines.")
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
         reportService.delete(id);
@@ -104,10 +105,18 @@ public class DailyReportController {
     }
 
     @Operation(summary = "Replace who worked", description = "The whole list, which replaces the previous one. Everyone has to be of "
-            + "some construction team: the report's own, or a reinforcement from another.")
+            + "some active construction team: the report's own, or a reinforcement from another.")
     @PutMapping("/{id}/people")
     public ResponseEntity<DailyReportResponse> replacePeople(@PathVariable UUID id, @Valid @RequestBody ReportPeopleRequest request) {
         return ResponseEntity.ok(reportService.replacePeople(id, request));
+    }
+
+    @Operation(summary = "Replace the vehicles", description = "The whole list, which replaces the previous one and may be empty. Only "
+            + "on a draft (409 RPT-001), within the scope of whoever writes (403 SCP-403). Each one has to be an active vehicle of the "
+            + "fleet as it arrived from mto-resources (400 otherwise): the team's own, or a borrowed one.")
+    @PutMapping("/{id}/vehicles")
+    public ResponseEntity<DailyReportResponse> replaceVehicles(@PathVariable UUID id, @Valid @RequestBody ReportVehiclesRequest request) {
+        return ResponseEntity.ok(reportService.replaceVehicles(id, request));
     }
 
     @Operation(summary = "Record progress", description = "An activity on several elements at once, or some metres on a wire run. "

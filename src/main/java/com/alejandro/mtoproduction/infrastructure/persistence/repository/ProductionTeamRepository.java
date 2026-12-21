@@ -17,6 +17,9 @@ public interface ProductionTeamRepository extends JpaRepository<ProductionTeam, 
 
     List<ProductionTeam> findAllByOrderByCodeAsc();
 
+    /** Los equipos activos, por codigo: de su dotacion sale quien puede figurar en un parte. */
+    List<ProductionTeam> findAllByActiveTrueOrderByCodeAsc();
+
     /** Los equipos activos en los que figura esa persona: el ambito de quien escribe. */
     @Query(value = "select * from production_team where active and cast(:username as varchar) = any (usernames) order by code",
             nativeQuery = true)
@@ -24,7 +27,7 @@ public interface ProductionTeamRepository extends JpaRepository<ProductionTeam, 
 
     /**
      * Lo que dice el evento, si no es anterior a lo guardado. Los paquetes viajan como un literal de array
-     * ({@code {4,5}}), las personas como JSON y los nombres de usuario como otro literal de array.
+     * ({@code {4,5}}), las personas y los vehiculos como JSON y los nombres de usuario como otro literal de array.
      *
      * @return 1 si escribio, 0 si el evento era anterior a lo guardado
      */
@@ -32,11 +35,11 @@ public interface ProductionTeamRepository extends JpaRepository<ProductionTeam, 
     @Query(value = """
             insert into production_team (
                 id, code, name, active, execution_package_ids, leader, supervisor, chief_supervisor, members, usernames,
-                default_vehicle_code, source_sequence_number
+                default_vehicle_code, vehicles, source_sequence_number
             ) values (
                 :id, :code, :name, :active, cast(:executionPackageIds as bigint[]), cast(:leader as jsonb),
                 cast(:supervisor as jsonb), cast(:chiefSupervisor as jsonb), cast(:members as jsonb),
-                cast(:usernames as varchar(100)[]), :defaultVehicleCode, :sequenceNumber
+                cast(:usernames as varchar(100)[]), :defaultVehicleCode, cast(:vehicles as jsonb), :sequenceNumber
             ) on conflict (id) do update
                set code = excluded.code,
                    name = excluded.name,
@@ -48,6 +51,7 @@ public interface ProductionTeamRepository extends JpaRepository<ProductionTeam, 
                    members = excluded.members,
                    usernames = excluded.usernames,
                    default_vehicle_code = excluded.default_vehicle_code,
+                   vehicles = excluded.vehicles,
                    source_sequence_number = coalesce(excluded.source_sequence_number, production_team.source_sequence_number),
                    updated_at = now()
              where production_team.source_sequence_number is null
@@ -66,6 +70,7 @@ public interface ProductionTeamRepository extends JpaRepository<ProductionTeam, 
             @Param("members") String members,
             @Param("usernames") String usernames,
             @Param("defaultVehicleCode") String defaultVehicleCode,
+            @Param("vehicles") String vehicles,
             @Param("sequenceNumber") Long sequenceNumber
     );
 

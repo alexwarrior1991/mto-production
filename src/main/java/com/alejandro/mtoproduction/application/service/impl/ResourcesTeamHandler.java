@@ -5,6 +5,7 @@ import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventContex
 import com.alejandro.mtoproduction.application.service.IncomingEventHandler;
 import com.alejandro.mtoproduction.infrastructure.messaging.rabbitmq.ResourcesSourceRabbitMqNames;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.TeamPerson;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.TeamVehicle;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProductionTeamRepository;
 import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
@@ -32,7 +33,7 @@ import static com.alejandro.mtoproduction.application.service.impl.EventValues.u
 /**
  * Los equipos de {@code mto-resources} ({@code mto.resources.team.*}). Se guardan <strong>solo los de
  * disciplina {@code CONSTRUCTION}</strong>, el espejo de {@code mto-maintenance}, que guarda solo los de
- * mantenimiento: con su jefe, su supervisor, su jefe de supervisores, sus linemen y sus paquetes.
+ * mantenimiento: con su jefe, su supervisor, su jefe de supervisores, sus linemen, sus vehiculos y sus paquetes.
  *
  * <ul>
  *   <li>{@code created} y {@code updated} de un equipo de construccion: el equipo tal como viene.</li>
@@ -116,9 +117,11 @@ class ResourcesTeamHandler implements IncomingEventHandler {
                 .map(String::valueOf)
                 .collect(Collectors.joining(",", "{", "}"));
 
+        Map<?, ?> defaultVehicle = object(values.get("defaultVehicle"));
         int written = repository.upsertFromResources(id, EventValues.truncate(code.get(), 32), EventValues.truncate(name.get(), 150), active,
                 executionPackageIds, json(leader), json(supervisor), json(chiefSupervisor), jsonMapper.writeValueAsString(members),
-                arrayLiteral(usernames), text(object(values.get("defaultVehicle")).get("code")).orElse(null), sequenceNumber);
+                arrayLiteral(usernames), text(defaultVehicle.get("code")).orElse(null),
+                jsonMapper.writeValueAsString(vehicles(values, defaultVehicle)), sequenceNumber);
         if (written == 0) {
             LOGGER.info("Team {} {} with sequence {} is older than what is kept: ignored", id, event.eventName(), sequenceNumber);
         } else {
@@ -131,8 +134,29 @@ class ResourcesTeamHandler implements IncomingEventHandler {
         Map<?, ?> person = object(value);
         return uuid(person.get("personId"))
                 .map(personId -> new TeamPerson(personId, text(person.get("code")).orElse(null), text(person.get("fullName")).orElse(null),
-                        text(person.get("username")).orElse(null), text(person.get("category")).orElse(null)))
+                        text(person.get("username")).orElse(null), text(person.get("category")).orElse(null),
+                        text(person.get("userId")).orElse(null)))
                 .orElse(null);
+    }
+
+    /**
+     * Los vehiculos del equipo, sin repetir ninguno. Un evento sin la clave {@code vehicles} (un emisor
+     * anterior) dice solo su {@code defaultVehicle}: ese es entonces su unico vehiculo, el principal.
+     */
+    private static List<TeamVehicle> vehicles(Map<String, Object> values, Map<?, ?> defaultVehicle) {
+        List<TeamVehicle> vehicles = new ArrayList<>();
+        if (!values.containsKey("vehicles")) {
+            uuid(defaultVehicle.get("id")).ifPresent(vehicleId -> vehicles.add(
+                    new TeamVehicle(vehicleId, text(defaultVehicle.get("code")).orElse(null), true)));
+            return vehicles;
+        }
+        Set<UUID> seen = new LinkedHashSet<>();
+        for (Object item : list(values.get("vehicles"))) {
+            Map<?, ?> vehicle = object(item);
+            uuid(vehicle.get("id")).filter(seen::add).ifPresent(vehicleId -> vehicles.add(
+                    new TeamVehicle(vehicleId, text(vehicle.get("code")).orElse(null), bool(vehicle.get("main")).orElse(false))));
+        }
+        return vehicles;
     }
 
     private String json(TeamPerson person) {

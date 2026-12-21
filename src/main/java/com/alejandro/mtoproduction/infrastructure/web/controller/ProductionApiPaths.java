@@ -19,6 +19,8 @@ public final class ProductionApiPaths {
     public static final String ELEMENTS = BASE + "/elements";
     /** Los equipos de construccion, tal como llegaron de mto-resources. Solo lectura. */
     public static final String TEAMS = BASE + "/teams";
+    /** La flota, tal como llego de mto-resources. Solo lectura. */
+    public static final String VEHICLES = BASE + "/vehicles";
 
     private ProductionApiPaths() {
     }

@@ -2,13 +2,16 @@ package com.alejandro.mtoproduction.application.service.impl;
 
 import com.alejandro.mtoproduction.application.dto.messaging.DomainEvent;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReport;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportVehicle;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ProductionTeam;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.TeamPerson;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkActivity;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -44,9 +47,11 @@ public final class ProductionEvents {
 
     /**
      * Lo que le paso a un parte. {@code leader} es el jefe del equipo tal como es ahora, que es a quien avisa
-     * un rechazo; {@code entries}, {@code people} y {@code personHours}, lo que tenia el parte en ese momento.
+     * un rechazo; {@code entries}, {@code people} y {@code personHours}, lo que tenia el parte en ese momento, y
+     * {@code vehicles}, con que vehiculos se trabajo ({@code [{vehicleId, code, name}]}, por codigo; vacia sin ninguno).
      */
-    public static DomainEvent dailyReport(DailyReport report, long entries, long people, BigDecimal personHours, String eventName) {
+    public static DomainEvent dailyReport(DailyReport report, long entries, long people, BigDecimal personHours,
+                                          List<DailyReportVehicle> vehicles, String eventName) {
         ProductionTeam team = report.getTeam();
         Map<String, Object> values = new LinkedHashMap<>();
         values.put("code", report.getCode());
@@ -68,6 +73,15 @@ public final class ProductionEvents {
         values.put("approvedBy", report.getApprovedBy());
         values.put("rejectedBy", report.getRejectedBy());
         values.put("rejectionReason", report.getRejectionReason());
+        List<Map<String, Object>> vehicleRefs = new ArrayList<>();
+        for (DailyReportVehicle vehicle : vehicles) {
+            Map<String, Object> ref = new LinkedHashMap<>();
+            ref.put("vehicleId", vehicle.getVehicleId().toString());
+            ref.put("code", vehicle.getVehicleCode());
+            ref.put("name", vehicle.getVehicleName());
+            vehicleRefs.add(ref);
+        }
+        values.put("vehicles", vehicleRefs);
         return new DomainEvent(DAILY_REPORT, report.getId().toString(), eventName, values);
     }
 

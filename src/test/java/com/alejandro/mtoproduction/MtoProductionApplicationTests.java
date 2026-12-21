@@ -103,9 +103,9 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
                 MaterialUsageService.class, StockSyncRetryService.class, StockClient.class)) {
             assertNotNull(context.getBean(type), type.getSimpleName());
         }
-        // De que sale que hay que construir y quien lo construye.
+        // De que sale que hay que construir, quien lo construye y con que.
         assertEquals(Set.of("mto-configuration:profile", "mto-configuration:cantilever", "mto-configuration:disconnector",
-                        "mto-configuration:section-insulator", "mto-configuration:track", "mto-resources:team"),
+                        "mto-configuration:section-insulator", "mto-configuration:track", "mto-resources:team", "mto-resources:vehicle"),
                 handlers.stream().map(handler -> handler.sourceService() + ":" + handler.entityName()).collect(Collectors.toSet()));
     }
 

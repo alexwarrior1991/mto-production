@@ -97,6 +97,16 @@ public class RabbitMqConfiguration {
     }
 
     /**
+     * Los vehículos, a la misma cola que los equipos. Es un binding aparte y no otro patrón en
+     * {@code routing-key}: quien ya tenga esa clave puesta por entorno sigue recibiendo sus equipos, y añadir
+     * un binding a una cola que ya existe no toca sus argumentos.
+     */
+    @Bean
+    public Binding resourcesVehicleBinding(Queue resourcesQueue, TopicExchange resourcesExchange) {
+        return BindingBuilder.bind(resourcesQueue).to(resourcesExchange).with(properties.vehicleRoutingKey());
+    }
+
+    /**
      * El exchange de descarte es {@code direct} y no {@code topic}: aquí no se enruta por patrón,
      * solo se lleva lo rechazado a una única cola.
      */
@@ -249,9 +259,9 @@ public class RabbitMqConfiguration {
     public ResourcesEventConsumer resourcesEventConsumer(
             IncomingEventProcessor incomingEventProcessor,
             MessagePayloadSignatureVerifier signatureVerifier) {
-        LOGGER.info("Resources event consumer enabled: queue={}, boundTo={} with routingKey={}, "
+        LOGGER.info("Resources event consumer enabled: queue={}, boundTo={} with routingKeys={} and {}, "
                         + "deadLetterQueue={} via {} with routingKey={}",
-                properties.queue(), properties.exchange(), properties.routingKey(),
+                properties.queue(), properties.exchange(), properties.routingKey(), properties.vehicleRoutingKey(),
                 properties.deadLetterQueue(), properties.deadLetterExchange(), properties.deadLetterRoutingKey());
 
         return new ResourcesEventConsumer(incomingEventProcessor, signatureVerifier);

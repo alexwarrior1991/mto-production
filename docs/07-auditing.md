@@ -10,13 +10,13 @@ el `X-Correlation-Id` de la petición o el id del mensaje, y la petición.
 ## Qué se audita
 
 `@Audited` va en cada entidad, **nunca** en `AuditableEntity`. Se auditan las entidades que se escriben por
-la API (el parte diario y sus líneas, el cantón, la actividad, el objetivo), cada una con su gemela `_aud` y
+la API (el parte diario, sus personas, sus vehículos y sus líneas, el cantón, la actividad, el objetivo), cada una con su gemela `_aud` y
 su índice `(id, rev)`.
 
 No se auditan, a propósito:
 
 - lo que solo escribe SQL nativo, que Envers no ve: `inbox_message`, `outbox_message`, y las fotos de otros
-  servicios (`work_element`, `production_team`);
+  servicios (`work_element`, `production_team`, `fleet_vehicle`);
 - lo que ya es su propio historial.
 
 `JpaEntityModelTest` vigila el reparto. El historial se lee en `GET /<recurso>/{id}/revisions`.

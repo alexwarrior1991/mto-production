@@ -185,9 +185,9 @@ class MessagingLayerTest {
         assertEquals("mto.production.master-data.queue.dlx", deadLetter.getExchange());
     }
 
-    /** La de los equipos, atada al exchange de mto-resources solo con sus equipos. */
+    /** La de mto-resources, atada a su exchange solo con sus equipos y sus vehiculos: dos bindings de la misma cola. */
     @Test
-    void theQueueOfTheTeamsIsBoundOnlyToTheTeamsOfResources() {
+    void theQueueOfResourcesIsBoundOnlyToItsTeamsAndItsVehicles() {
         RabbitMqConfiguration topology = topology();
 
         Queue queue = topology.resourcesQueue();
@@ -196,6 +196,10 @@ class MessagingLayerTest {
         Binding binding = topology.resourcesBinding(queue, topology.resourcesExchange());
         assertEquals("mto.resources.team.*", binding.getRoutingKey());
         assertEquals("mto.resources.exchange", binding.getExchange());
+        Binding vehicles = topology.resourcesVehicleBinding(queue, topology.resourcesExchange());
+        assertEquals("mto.resources.vehicle.*", vehicles.getRoutingKey());
+        assertEquals("mto.resources.exchange", vehicles.getExchange());
+        assertEquals(queue.getName(), vehicles.getDestination());
     }
 
     /**
@@ -222,7 +226,10 @@ class MessagingLayerTest {
         assertInstanceOf(List.class, profile.values().get("cantilevers"));
     }
 
-    /** Y los de mto-resources ({@code contracts/mto-resources/}): un equipo con su disciplina, su jefe y sus linemen. */
+    /**
+     * Y los de mto-resources ({@code contracts/mto-resources/}): un equipo con su disciplina, su jefe, sus linemen
+     * y sus vehiculos, y un vehiculo de la flota con su modelo.
+     */
     @Test
     void theExamplesOfResourcesAreReadByTheConverterOfTheChannel() throws IOException {
         for (String event : List.of("created", "updated", "deactivated")) {
@@ -233,6 +240,14 @@ class MessagingLayerTest {
             assertEquals(event, message.data().eventName());
             assertTrue(message.data().values().containsKey("discipline"), event);
             assertTrue(message.data().values().containsKey("code"), event);
+            assertInstanceOf(List.class, message.data().values().get("vehicles"), event);
+
+            IncomingEventMessage vehicle = read("/contracts/mto-resources/vehicle-" + event + ".json", IncomingEventMessage.class);
+            assertEquals("mto-resources", vehicle.origin(), event);
+            assertEquals("vehicle", vehicle.data().entityName());
+            assertEquals(event, vehicle.data().eventName());
+            assertTrue(vehicle.data().values().containsKey("code"), event);
+            assertInstanceOf(Map.class, vehicle.data().values().get("type"), event);
         }
     }
 
@@ -261,7 +276,7 @@ class MessagingLayerTest {
     }
 
     private static RabbitMqConfiguration topology(ConsumerQueueProperties queues) {
-        return new RabbitMqConfiguration(new ResourcesRabbitProperties(null, null, null, null, null, null),
+        return new RabbitMqConfiguration(new ResourcesRabbitProperties(null, null, null, null, null, null, null),
                 new MasterDataRabbitProperties(null, null, null, null, null, null), new ProductionEventsProperties(null), queues);
     }
 

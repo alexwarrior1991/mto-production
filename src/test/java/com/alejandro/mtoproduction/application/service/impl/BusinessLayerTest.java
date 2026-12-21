@@ -22,6 +22,8 @@ import com.alejandro.mtoproduction.application.dto.report.ProgressEntriesRequest
 import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
 import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
 import com.alejandro.mtoproduction.application.dto.report.ReportPersonRequest;
+import com.alejandro.mtoproduction.application.dto.report.ReportVehicleResponse;
+import com.alejandro.mtoproduction.application.dto.report.ReportVehiclesRequest;
 import com.alejandro.mtoproduction.application.dto.target.TargetRequest;
 import com.alejandro.mtoproduction.application.dto.target.TargetResponse;
 import com.alejandro.mtoproduction.application.dto.material.MaterialUsageRequest;
@@ -42,7 +44,9 @@ import com.alejandro.mtoproduction.domain.model.PlannedProgress;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ReportPersonRole;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkShift;
+import com.alejandro.mtoproduction.application.dto.team.FleetVehicleResponse;
 import com.alejandro.mtoproduction.application.dto.team.TeamResponse;
+import com.alejandro.mtoproduction.application.dto.team.TeamVehicleResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
@@ -534,6 +538,11 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(4, team.members().size());
         assertEquals(5, team.crew().size(), "The leader and the four linemen");
         assertEquals("RR-07", team.defaultVehicleCode());
+        assertEquals(List.of("RR-07", "VAN-02"), team.vehicles().stream().map(TeamVehicleResponse::code).toList());
+        assertEquals(List.of(true, false), team.vehicles().stream().map(TeamVehicleResponse::main).toList());
+        assertEquals(UUID.fromString("f0000000-0000-4000-8000-000000000007"), team.vehicles().getFirst().id());
+        assertEquals("6f1b1c8e-0000-4000-8000-000000000003", team.leader().userId(), "The Keycloak user the event brings");
+        assertNull(team.members().getFirst().userId());
 
         ProductionTeam row = teamRows.findById(id).orElseThrow();
         assertEquals(Set.of("equipo.jefe", "equipo.supervisor", "equipo.jefe-supervisores", "equipo.operario"), Set.copyOf(row.getUsernames()));
@@ -542,6 +551,76 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertTrue(teamRows.findActiveByUsername("equipo.operario").stream().anyMatch(found -> found.getId().equals(id)));
         assertTrue(teams.findAll(true, 5L).stream().anyMatch(found -> found.id().equals(id)));
         assertTrue(teams.findAll(true, 9L).stream().noneMatch(found -> found.id().equals(id)));
+    }
+
+    /** Un evento sin {@code vehicles} (un emisor anterior) dice solo su vehiculo por defecto: ese es el unico, el principal. */
+    @Test
+    void aTeamEventWithoutItsVehiclesTakesTheDefaultOneAsItsOnlyVehicle() throws IOException {
+        Map<String, Object> values = new HashMap<>(teamExample("updated").values());
+        values.put("discipline", "CONSTRUCTION");
+        values.remove("vehicles");
+        UUID withDefault = UUID.randomUUID();
+        handle(RESOURCES, new IncomingEvent("team", withDefault.toString(), "created", values), 1L);
+
+        TeamResponse team = teams.findById(withDefault);
+        assertEquals("RR-07", team.defaultVehicleCode());
+        assertEquals(1, team.vehicles().size());
+        assertEquals("RR-07", team.vehicles().getFirst().code());
+        assertTrue(team.vehicles().getFirst().main());
+
+        values.put("defaultVehicle", null);
+        UUID without = UUID.randomUUID();
+        handle(RESOURCES, new IncomingEvent("team", without.toString(), "created", values), 2L);
+        assertTrue(teams.findById(without).vehicles().isEmpty());
+        assertNull(teams.findById(without).defaultVehicleCode());
+
+        // Y con la clave vacia, ninguno, aunque diga un vehiculo por defecto: la lista es la que manda.
+        values.put("defaultVehicle", Map.of("id", UUID.randomUUID().toString(), "code", "RR-99"));
+        values.put("vehicles", List.of());
+        handle(RESOURCES, new IncomingEvent("team", without.toString(), "updated", values), 3L);
+        assertTrue(teams.findById(without).vehicles().isEmpty());
+    }
+
+    /**
+     * Los ejemplos de vehiculo que versiona mto-resources, por el manejador real hasta la fila: la foto minima de
+     * la flota, con su marca de secuencia. Lo republicado se aplica igual, y una baja lo deja inactivo.
+     */
+    @Test
+    void theVehicleExamplesOfResourcesBecomeTheFleetAndAnOlderEventChangesNothing() throws IOException {
+        UUID id = UUID.randomUUID();
+        handle(RESOURCES, new IncomingEvent("vehicle", id.toString(), "created", vehicleExample("created").values()), 5L);
+
+        FleetVehicleResponse created = fleetVehicle(id);
+        assertEquals("RR-07", created.code());
+        assertEquals("Unimog 7", created.name());
+        assertEquals("UNIMOG-RR", created.typeCode());
+        assertEquals("Unimog road-rail", created.typeName());
+        assertEquals("ROAD_RAIL", created.mobility());
+        assertTrue(created.active());
+        assertEquals(vehicleExample("created").values().get("available"), created.available());
+        assertEquals(vehicleExample("created").values().get("operationalStatus"), created.operationalStatus());
+
+        Map<String, Object> republished = new HashMap<>(vehicleExample("updated").values());
+        republished.put("republished", true);
+        handle(RESOURCES, new IncomingEvent("vehicle", id.toString(), "updated", republished), 6L);
+        assertEquals("UNDER_REPAIR", fleetVehicle(id).operationalStatus(), "What is republished applies like any other");
+        assertEquals(Boolean.FALSE, fleetVehicle(id).available());
+        assertTrue(fleetVehicle(id).active());
+
+        handle(RESOURCES, new IncomingEvent("vehicle", id.toString(), "deactivated", vehicleExample("deactivated").values()), 8L);
+        assertFalse(fleetVehicle(id).active());
+        assertTrue(teams.findVehicles(true).stream().noneMatch(vehicle -> vehicle.id().equals(id)));
+
+        handle(RESOURCES, new IncomingEvent("vehicle", id.toString(), "updated", vehicleExample("updated").values()), 7L);
+        assertFalse(fleetVehicle(id).active(), "An older event does not bring it back");
+
+        // Una baja sin nada mas desactiva el que se conocia; un alta sin su codigo falla, y acaba en la DLQ.
+        UUID bare = UUID.randomUUID();
+        handle(RESOURCES, new IncomingEvent("vehicle", bare.toString(), "created", vehicleExample("created").values()), 1L);
+        handle(RESOURCES, new IncomingEvent("vehicle", bare.toString(), "deactivated", Map.of()), 2L);
+        assertFalse(fleetVehicle(bare).active());
+        assertThrows(IllegalArgumentException.class,
+                () -> handle(RESOURCES, new IncomingEvent("vehicle", UUID.randomUUID().toString(), "created", Map.of()), 1L));
     }
 
     @Test
@@ -807,6 +886,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertEquals(5, report.people().size(), "The leader and the four linemen of the team");
         assertEquals(ReportPersonRole.LEADER, report.people().getFirst().role());
         assertEquals(0, new BigDecimal("40").compareTo(report.personHours()), "Eight hours each");
+        assertEquals(teams.findById(team).vehicles().stream().map(TeamVehicleResponse::id).collect(Collectors.toSet()),
+                report.vehicles().stream().map(ReportVehicleResponse::vehicleId).collect(Collectors.toSet()), "The vehicles of the team");
 
         List<ProgressEntryResponse> recorded = reports.addEntries(report.id(),
                 new ProgressEntriesRequest("foundation_concrete", profiles.subList(0, 2), null, null, "Hormigon HA-25"));
@@ -1079,6 +1160,80 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         assertThrows(ValidationException.class, () -> reports.replacePeople(report, new ReportPeopleRequest(List.of(
                 new ReportPersonRequest(reinforcement, BigDecimal.ONE), new ReportPersonRequest(reinforcement, BigDecimal.ONE)))));
         assertEquals(3, reports.findById(report).people().size(), "A refused list changes nothing");
+
+        // Solo de equipos activos: quien es de uno dado de baja no entra de nuevo, y quien ya estaba se queda.
+        Map<String, Object> gone = new HashMap<>();
+        handle(RESOURCES, new IncomingEvent("team", otherTeam.toString(), "deactivated", gone), null);
+        assertFalse(teams.findById(otherTeam).active());
+        UUID ofTheInactive = teams.findById(otherTeam).members().get(1).personId();
+        ValidationException refused = assertThrows(ValidationException.class, () -> reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(own.leader().personId(), BigDecimal.TEN), new ReportPersonRequest(ofTheInactive, BigDecimal.ONE)))));
+        assertTrue(refused.getMessage().contains("active"));
+        DailyReportResponse kept = reports.replacePeople(report, new ReportPeopleRequest(List.of(
+                new ReportPersonRequest(own.leader().personId(), BigDecimal.TEN), new ReportPersonRequest(reinforcement, new BigDecimal("5")))));
+        assertEquals(2, kept.people().size(), "Whoever was already in the report stays: it is a copy of that day");
+    }
+
+    /**
+     * Con que se trabajo es una copia de los vehiculos del equipo que se ajusta: se quita uno, se anade uno prestado
+     * de la flota, o se deja sin ninguno. Solo vehiculos activos que la flota conoce, solo en borrador y dentro del
+     * ambito de quien escribe; y los eventos del parte los cuentan.
+     */
+    @Test
+    void theVehiclesOfAReportAreACopyOfTheTeamsThatTakesBorrowedOnesOfTheFleet() {
+        long ep = randomId();
+        String foreman = "encargado." + UUID.randomUUID().toString().substring(0, 8);
+        UUID team = constructionTeam(ep, foreman);
+        List<TeamVehicleResponse> own = teams.findById(team).vehicles();
+        UUID borrowed = fleetVehicle("PREST", true);
+        UUID retired = fleetVehicle("BAJA", false);
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, "Parada por lluvia")).id();
+
+        DailyReportResponse born = reports.findById(report);
+        assertEquals(2, born.vehicles().size());
+        assertEquals(own.stream().map(TeamVehicleResponse::code).sorted().toList(),
+                born.vehicles().stream().map(ReportVehicleResponse::code).toList(), "By code");
+        assertTrue(born.vehicles().stream().allMatch(vehicle -> "Unimog 7".equals(vehicle.name())), "With the name the fleet gives it");
+
+        DailyReportResponse changed = reports.replaceVehicles(report, new ReportVehiclesRequest(List.of(own.getFirst().id(), borrowed)));
+        assertEquals(Set.of(own.getFirst().id(), borrowed),
+                changed.vehicles().stream().map(ReportVehicleResponse::vehicleId).collect(Collectors.toSet()));
+        assertTrue(changed.version() > born.version(), "Changing the vehicles changes the report");
+
+        assertThrows(ValidationException.class,
+                () -> reports.replaceVehicles(report, new ReportVehiclesRequest(List.of(UUID.randomUUID()))), "The fleet does not know it");
+        ValidationException inactive = assertThrows(ValidationException.class,
+                () -> reports.replaceVehicles(report, new ReportVehiclesRequest(List.of(retired))));
+        assertTrue(inactive.getMessage().contains("not active"));
+        assertThrows(ValidationException.class,
+                () -> reports.replaceVehicles(report, new ReportVehiclesRequest(List.of(borrowed, borrowed))));
+        assertEquals(2, reports.findById(report).vehicles().size(), "A refused list changes nothing");
+
+        // Uno que ya estaba se queda aunque despues se de de baja en la flota: es una copia de aquel dia.
+        handle(RESOURCES, new IncomingEvent("vehicle", borrowed.toString(), "deactivated", Map.of()), null);
+        assertEquals(1, reports.replaceVehicles(report, new ReportVehiclesRequest(List.of(borrowed))).vehicles().size());
+
+        assertTrue(reports.replaceVehicles(report, new ReportVehiclesRequest(List.of())).vehicles().isEmpty(), "It may be empty");
+        reports.replaceVehicles(report, new ReportVehiclesRequest(List.of(own.getFirst().id())));
+
+        try {
+            // Fuera del ambito de quien escribe, 403 SCP-403, como sus personas.
+            actAs("otro." + foreman, SecurityRoles.PRODUCTION_WRITE);
+            constructionTeam(ep, "otro." + foreman);
+            assertThrows(ScopeDeniedException.class, () -> reports.replaceVehicles(report, new ReportVehiclesRequest(List.of())));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+
+        reports.submit(report);
+        List<?> published = (List<?>) eventsOf(report).getLast().values().get("vehicles");
+        assertEquals(1, published.size());
+        Map<?, ?> ref = (Map<?, ?>) published.getFirst();
+        assertEquals(own.getFirst().id().toString(), ref.get("vehicleId"));
+        assertEquals(own.getFirst().code(), ref.get("code"));
+        assertEquals("Unimog 7", ref.get("name"));
+        assertThrows(ReportRuleException.class, () -> reports.replaceVehicles(report, new ReportVehiclesRequest(List.of())),
+                "Only a draft is edited");
     }
 
     /** Tener el permiso no basta: quien figura en un equipo escribe los partes de sus equipos. */
@@ -1702,6 +1857,32 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         }
     }
 
+    private IncomingEvent vehicleExample(String event) throws IOException {
+        try (InputStream body = BusinessLayerTest.class.getResourceAsStream("/contracts/mto-resources/vehicle-" + event + ".json")) {
+            return json.readValue(Objects.requireNonNull(body), IncomingEventMessage.class).data();
+        }
+    }
+
+    private FleetVehicleResponse fleetVehicle(UUID id) {
+        return teams.findVehicles(null).stream().filter(vehicle -> vehicle.id().equals(id)).findFirst()
+                .orElseThrow(() -> new AssertionError("Vehicle " + id + " is not kept"));
+    }
+
+    /** Un vehiculo de la flota con los datos del ejemplo de mto-resources y su propio id y codigo; devuelve su id. */
+    private UUID fleetVehicle(String codePrefix, boolean active) {
+        UUID id = UUID.randomUUID();
+        Map<String, Object> values;
+        try {
+            values = new HashMap<>(vehicleExample("created").values());
+        } catch (IOException unreadable) {
+            throw new IllegalStateException(unreadable);
+        }
+        values.put("code", codePrefix + "-" + id.toString().substring(0, 8));
+        values.put("active", active);
+        handle(RESOURCES, new IncomingEvent("vehicle", id.toString(), active ? "created" : "deactivated", values), null);
+        return id;
+    }
+
     private IncomingEvent teamExample(String event) throws IOException {
         try (InputStream body = BusinessLayerTest.class.getResourceAsStream("/contracts/mto-resources/team-" + event + ".json")) {
             return json.readValue(Objects.requireNonNull(body), IncomingEventMessage.class).data();
@@ -2273,6 +2454,18 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         values.put("members", members);
         values.put("supervisor", null);
         values.put("chiefSupervisor", null);
+        // Y con sus propios vehiculos, que la flota conoce: los ids del ejemplo tambien se repetirian.
+        List<Map<String, Object>> vehicles = new ArrayList<>();
+        for (String prefix : List.of("RR", "VAN")) {
+            UUID vehicleId = fleetVehicle(prefix, true);
+            Map<String, Object> vehicle = new HashMap<>();
+            vehicle.put("id", vehicleId.toString());
+            vehicle.put("code", fleetVehicle(vehicleId).code());
+            vehicle.put("main", vehicles.isEmpty());
+            vehicles.add(vehicle);
+        }
+        values.put("vehicles", vehicles);
+        values.put("defaultVehicle", Map.of("id", vehicles.getFirst().get("id"), "code", vehicles.getFirst().get("code")));
         handle(RESOURCES, new IncomingEvent("team", id.toString(), "created", values), null);
         return id;
     }

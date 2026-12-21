@@ -11,12 +11,20 @@ con sus mismos atributos.
 | De | Exchange | Cola | Clave | Para qué |
 |---|---|---|---|---|
 | `mto-configuration` | `mto.master-data.exchange` | `mto.production.master-data.queue` | `mto.master-data.#` | Qué hay que construir: `profile`, `cantilever`, `disconnector`, `section-insulator` y el borrado de una `track`; lo demás se ignora |
-| `mto-resources` | `mto.resources.exchange` | `mto.production.resources.queue` | `mto.resources.team.*` | Quién construye: los equipos de construcción |
+| `mto-resources` | `mto.resources.exchange` | `mto.production.resources.queue` | `mto.resources.team.*` y `mto.resources.vehicle.*` | Quién construye y con qué: los equipos de construcción (con sus personas y sus `vehicles`) y la flota |
 
 Cada consumidor comprueba la firma, que el sobre trae lo mínimo y que viene de quien dice; lo que no tiene
 arreglo va a la DLQ sin reintentos. Lo demás entra por el **inbox** idempotente (`inbox_message`, único por
 `(message_id, source_service)`) y el despachador lo lleva al manejador de su entidad; una entidad sin
 manejador no es un error.
+
+La cola de `mto-resources` lleva **dos bindings**, uno por patrón (`app.rabbitmq.resources.routing-key` y
+`vehicle-routing-key`): el de los vehículos se añadió después, y añadir un binding a una cola que ya existe no
+cambia sus argumentos, así que no hay que borrarla. De un vehículo solo se guarda lo mínimo (`fleet_vehicle`:
+código, nombre, modelo, movilidad, activo, disponible, estado), con la marca de secuencia dentro del upsert,
+como los equipos; lo republicado (`republished: true`) se aplica igual. De un equipo se guardan sus `vehicles
+[{id, code, main}]`; un evento sin esa clave (un emisor anterior) deja como único vehículo su `defaultVehicle`.
+Cada persona del equipo conserva su `userId` cuando el evento lo trae.
 
 Una ménsula cambiada no vuelve a publicar su perfil, así que las ménsulas se siguen por su propio evento;
 el evento del perfil da de alta las que lista, que es lo que trae el republicado.
@@ -35,7 +43,7 @@ va a `outbox_message` y el relay lo publica después con publisher confirms.
 
 | Clave de enrutado | Cuándo | `values` |
 |---|---|---|
-| `mto.production.daily-report.submitted` | Un parte se envía | `code`, `reportDate`, `shift`, `status`, `executionPackageId`, `team{id, code, name}`, `leader{personId, code, fullName, username}`, `entries`, `people`, `personHours`, `incidents`, `submittedBy`, `approvedBy`, `rejectedBy`, `rejectionReason` |
+| `mto.production.daily-report.submitted` | Un parte se envía | `code`, `reportDate`, `shift`, `status`, `executionPackageId`, `team{id, code, name}`, `leader{personId, code, fullName, username}`, `entries`, `people`, `personHours`, `incidents`, `submittedBy`, `approvedBy`, `rejectedBy`, `rejectionReason`, `vehicles [{vehicleId, code, name}]` (con qué se trabajó, por código; vacía sin ninguno) |
 | `mto.production.daily-report.approved` | Se aprueba | las mismas |
 | `mto.production.daily-report.rejected` | Se rechaza y vuelve a borrador | las mismas, con `rejectionReason` |
 | `mto.production.milestone.reached` | Una actividad llega al 100 % en una vía o en un paquete, una sola vez | `scope` (`TRACK`/`PACKAGE`), `trackId`, `executionPackageId`, `activity{code, name, unit}`, `total`, `reportId`, `reportCode`, `reportDate` |

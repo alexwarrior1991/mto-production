@@ -71,7 +71,7 @@ class ApiAuthorizationRulesTest {
     void readingNeedsProductionReadAndNothingElseImpliesIt() throws Exception {
         for (String path : new String[]{"/progress", "/progress/tracks", "/progress/teams", "/tracks/52/progress", "/daily-reports",
                 "/daily-reports/1/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/EARTHING/revisions", "/targets",
-                "/elements", "/teams"}) {
+                "/elements", "/teams", "/vehicles"}) {
             expect(get(API + path), 200, READ);
         }
         expect(get(API + "/progress"), 403, WRITE, SUPERVISE, DELETE);
@@ -82,12 +82,14 @@ class ApiAuthorizationRulesTest {
     void theDailyReportsAndTheirLinesAreProductionWrite() throws Exception {
         for (MockHttpServletRequestBuilder request : new MockHttpServletRequestBuilder[]{post(API + "/daily-reports"),
                 patch(API + "/daily-reports/1"), post(API + "/daily-reports/1/entries"), put(API + "/daily-reports/1/people"),
+                put(API + "/daily-reports/1/vehicles"),
                 post(API + "/daily-reports/1/materials"), post(API + "/daily-reports/1/materials/2/sync"),
                 post(API + "/daily-reports/1/submit")}) {
             expect(request, 200, WRITE);
         }
         expect(post(API + "/daily-reports"), 403, READ, SUPERVISE, DELETE);
         expect(post(API + "/daily-reports/1/entries"), 403, READ, SUPERVISE);
+        expect(put(API + "/daily-reports/1/vehicles"), 403, READ, SUPERVISE, DELETE);
     }
 
     /** Aprobar y rechazar piden los dos permisos: ni escribir solo, ni supervisar solo. */
@@ -116,10 +118,11 @@ class ApiAuthorizationRulesTest {
 
     /** Lo que llega de otros servicios se lee, y nadie lo escribe por la API. */
     @Test
-    void elementsAndTeamsAreWrittenByNobody() throws Exception {
+    void elementsTeamsAndVehiclesAreWrittenByNobody() throws Exception {
         for (String role : new String[]{READ, WRITE, SUPERVISE, DELETE}) {
             expect(post(API + "/elements"), 403, role);
             expect(post(API + "/teams"), 403, role);
+            expect(post(API + "/vehicles"), 403, role);
         }
         expect(post(API + "/elements"), 403, SUPERVISE, WRITE);
     }
@@ -191,13 +194,13 @@ class ApiAuthorizationRulesTest {
 
         @GetMapping({"/progress", "/progress/tracks", "/progress/teams", "/tracks/{id}/progress", "/daily-reports",
                 "/daily-reports/{id}/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/{id}/revisions",
-                "/targets", "/elements", "/teams"})
+                "/targets", "/elements", "/teams", "/vehicles"})
         String read() {
             return "ok";
         }
 
         @PostMapping({"/daily-reports", "/daily-reports/{id}/entries", "/daily-reports/{id}/materials", "/daily-reports/{id}/materials/{line}/sync", "/daily-reports/{id}/submit",
-                "/daily-reports/{id}/approve", "/daily-reports/{id}/reject", "/wire-runs", "/elements", "/teams",
+                "/daily-reports/{id}/approve", "/daily-reports/{id}/reject", "/wire-runs", "/elements", "/teams", "/vehicles",
                 "/undeclared"})
         String create() {
             return "ok";
@@ -208,7 +211,7 @@ class ApiAuthorizationRulesTest {
             return "ok";
         }
 
-        @PutMapping({"/daily-reports/{id}/people", "/targets/{id}/{activity}"})
+        @PutMapping({"/daily-reports/{id}/people", "/daily-reports/{id}/vehicles", "/targets/{id}/{activity}"})
         String replace(@PathVariable String id) {
             return "ok";
         }

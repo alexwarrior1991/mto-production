@@ -85,7 +85,7 @@ entre los dos kp, que el hilo real corrige.
 ## Parte diario (`daily_report`)
 
 Lo que hizo un equipo en una fecha y un turno: quién trabajó y cuántas horas (una copia de la dotación del
-equipo ese día, editable), sus líneas de avance (actividad + elemento o cantón + cantidad) y sus líneas de
+equipo ese día, editable), con qué vehículos (otra copia, la de los vehículos del equipo), sus líneas de avance (actividad + elemento o cantón + cantidad) y sus líneas de
 material. `DRAFT → SUBMITTED → APPROVED`; rechazar lo devuelve a `DRAFT` con su motivo.
 
 Reglas:
@@ -93,7 +93,13 @@ Reglas:
 - Un parte por equipo, fecha y turno (409 `RPT-001`). El equipo tiene que estar activo y trabajar en ese
   paquete.
 - Nace con la dotación del equipo (jefe y linemen) a 8 horas cada uno. `PUT /people` sustituye la lista
-  entera: se quita al ausente, se ajustan las horas y se añade un refuerzo de otro equipo de construcción.
+  entera: se quita al ausente, se ajustan las horas y se añade un refuerzo de otro equipo de construcción
+  **activo** (400 si no es de ninguno); quien ya estaba en el parte se queda aunque su equipo se dé de baja.
+- Nace también con los vehículos del equipo (`daily_report_vehicle`: su id, su código y su nombre de ese día).
+  `PUT /vehicles` sustituye la lista entera, que puede ir vacía: solo en borrador (409 `RPT-001`) y dentro del
+  ámbito de quien escribe (403 `SCP-403`), como las personas. Cada vehículo nuevo tiene que ser uno **activo**
+  de la flota (`fleet_vehicle`), sea o no del equipo: uno prestado también trabaja; uno que la flota no conoce
+  o que está de baja es 400. El que ya estaba se queda como era.
 - Una línea es una actividad sobre un elemento (cantidad 1; varias de una vez con `elementIds`) o unos metros
   sobre un cantón. Solo se registra lo que aplica (hormigonar un perfil sin cimentación es 400), sobre algo
   activo y del paquete del parte.
@@ -193,7 +199,11 @@ hacer.
 
 ## Equipos y ámbito
 
-Los equipos son los de disciplina `CONSTRUCTION` de `mto-resources`; los de mantenimiento se ignoran.
+Los equipos son los de disciplina `CONSTRUCTION` de `mto-resources`; los de mantenimiento se ignoran. Un
+equipo se compone de personas (su jefe, su supervisor, su jefe de supervisores y sus linemen, cada una con su
+`userId` de Keycloak si lo tiene) y de vehículos (`vehicles [{id, code, main}]`, el principal marcado), todo
+tal como lo cuenta su evento. La flota (`fleet_vehicle`, `GET /vehicles`) es la foto mínima de los vehículos
+de `mto-resources`: de ella sale qué vehículo puede nombrar un parte.
 
 Tener `production-write` no basta para escribir el parte de cualquier equipo (`ProductionScope`): quien
 figura, por su nombre de usuario y sin distinguir mayúsculas, en algún equipo de construcción activo (como

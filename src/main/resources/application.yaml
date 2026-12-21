@@ -232,12 +232,14 @@ app:
       dead-letter-queue: ${APP_RABBITMQ_MASTER_DATA_DEAD_LETTER_QUEUE:mto.production.master-data.queue.dlq}
       dead-letter-routing-key: ${APP_RABBITMQ_MASTER_DATA_DEAD_LETTER_ROUTING_KEY:mto.production.master-data.queue.dlq}
       listener-enabled: ${APP_RABBITMQ_MASTER_DATA_LISTENER_ENABLED:true}
-    # Lo que se escucha de mto-resources: sus equipos, de los que sale QUIEN construye. Se guardan los de
+    # Lo que se escucha de mto-resources: sus equipos, de los que sale QUIEN construye, y su flota. Se guardan los de
     # construccion; los de mantenimiento se ignoran en el manejador.
     resources:
       exchange: ${APP_RABBITMQ_RESOURCES_EXCHANGE:mto.resources.exchange}
       queue: ${APP_RABBITMQ_RESOURCES_QUEUE:mto.production.resources.queue}
       routing-key: "${APP_RABBITMQ_RESOURCES_ROUTING_KEY:mto.resources.team.*}"
+      # La flota, a la misma cola: un segundo binding, no otro patrón en routing-key.
+      vehicle-routing-key: "${APP_RABBITMQ_RESOURCES_VEHICLE_ROUTING_KEY:mto.resources.vehicle.*}"
       dead-letter-exchange: ${APP_RABBITMQ_RESOURCES_DEAD_LETTER_EXCHANGE:mto.production.resources.queue.dlx}
       dead-letter-queue: ${APP_RABBITMQ_RESOURCES_DEAD_LETTER_QUEUE:mto.production.resources.queue.dlq}
       dead-letter-routing-key: ${APP_RABBITMQ_RESOURCES_DEAD_LETTER_ROUTING_KEY:mto.production.resources.queue.dlq}
