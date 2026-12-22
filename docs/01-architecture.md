@@ -1,6 +1,6 @@
 # Arquitectura
 
-Spring Boot 4.1 / Java 25, las mismas tres capas que `mto-resources` y `mto-maintenance` bajo
+Spring Boot 4.2 / Java 25, las mismas tres capas que `mto-resources` y `mto-maintenance` bajo
 `com.alejandro.mtoproduction`:
 
 - `domain/model` — reglas sin framework (qué actividad aplica a qué elemento, las transiciones de un

@@ -5,7 +5,7 @@ construcción registran cada día lo que han hecho (cimentaciones, postes, vesti
 pendolado, regulación...) y el servicio da el avance por actividad, vía y paquete de ejecución, comparado
 con lo previsto.
 
-API **Spring Boot 4.1 / Java 25**. La documentación va numerada en [`docs/`](docs/README.md);
+API **Spring Boot 4.2 / Java 25**. La documentación va numerada en [`docs/`](docs/README.md);
 [`keycloak/README.md`](keycloak/README.md) explica el lado del realm.
 
 ## Cómo encaja
