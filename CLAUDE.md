@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Proyecto
 
 `mto-production`: control de producción de la obra de catenaria del dominio `MTO`. Una API
-**Spring Boot 4.1 / Java 25** en la que los equipos de construcción registran cada día lo que han hecho (el
+**Spring Boot 4.2 / Java 25** en la que los equipos de construcción registran cada día lo que han hecho (el
 parte diario) y que da el avance por actividad, vía y paquete de ejecución (EP) frente a lo previsto.
 `README.md` es la referencia operativa; `docs/` va numerado y en orden de lectura
 (`05-development-roadmap.md` dice qué fase está hecha); `keycloak/README.md`, el lado del realm.
