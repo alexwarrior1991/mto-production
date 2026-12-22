@@ -50,6 +50,9 @@
   pintan en `produccion/mapa`.
 - **Entre qué KP se tendió.** Una línea de un cantón puede decir su tramo (`fromKp`, `toKp`, `V10`), y el mapa
   pinta cada vano con lo que de verdad tiene tendido.
+- **Equipos y partes con vehículos.** Un equipo trae sus vehículos (`vehicles`) y la flota llega por
+  `mto.resources.vehicle.*` (`fleet_vehicle`, `V15`); un parte nace con los del equipo y se ajustan con
+  `PUT /daily-reports/{id}/vehicles`, y sus eventos los cuentan. Las pantallas de las dos aplicaciones, por hacer.
 
 ## Siguiente
 

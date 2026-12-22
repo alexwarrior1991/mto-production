@@ -12,6 +12,8 @@ import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
 import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
 import com.alejandro.mtoproduction.application.dto.report.ReportPersonRequest;
 import com.alejandro.mtoproduction.application.dto.report.ReportPersonResponse;
+import com.alejandro.mtoproduction.application.dto.report.ReportVehicleResponse;
+import com.alejandro.mtoproduction.application.dto.report.ReportVehiclesRequest;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
 import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
 import com.alejandro.mtoproduction.application.exception.ReportRuleException;
@@ -27,10 +29,13 @@ import com.alejandro.mtoproduction.domain.model.ReportRules;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReport;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportPerson;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportVehicle;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.FleetVehicle;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ProductionTeam;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ProgressEntry;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ReportPersonRole;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.TeamPerson;
+import com.alejandro.mtoproduction.infrastructure.persistence.entity.TeamVehicle;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireRun;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkActivity;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElement;
@@ -38,6 +43,8 @@ import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkShift;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportPersonRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportRepository;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.DailyReportVehicleRepository;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.FleetVehicleRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProductionTeamRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.MaterialUsage;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.MaterialUsageRepository;
@@ -89,6 +96,8 @@ class DailyReportServiceImpl implements DailyReportService {
 
     private final DailyReportRepository repository;
     private final DailyReportPersonRepository personRepository;
+    private final DailyReportVehicleRepository vehicleRepository;
+    private final FleetVehicleRepository fleetRepository;
     private final ProgressEntryRepository entryRepository;
     private final MaterialUsageRepository materialRepository;
     private final ProductionTeamRepository teamRepository;
@@ -132,6 +141,19 @@ class DailyReportServiceImpl implements DailyReportService {
             personRepository.save(person(report, team, person, DEFAULT_HOURS));
         }
         personRepository.flush();
+        // Y sus vehiculos, con el nombre que tengan en la flota (si su evento ya llego).
+        Map<UUID, FleetVehicle> fleet = fleetRepository.findAllById(team.getVehicles().stream().map(TeamVehicle::id).toList()).stream()
+                .collect(Collectors.toMap(FleetVehicle::getId, Function.identity()));
+        for (TeamVehicle vehicle : team.getVehicles()) {
+            FleetVehicle known = fleet.get(vehicle.id());
+            vehicleRepository.save(DailyReportVehicle.builder()
+                    .report(report)
+                    .vehicleId(vehicle.id())
+                    .vehicleCode(known != null ? known.getCode() : vehicle.code())
+                    .vehicleName(known != null ? known.getName() : null)
+                    .build());
+        }
+        vehicleRepository.flush();
         return toResponse(report);
     }
 
@@ -166,6 +188,7 @@ class DailyReportServiceImpl implements DailyReportService {
         materialRepository.deleteAll(materials);
         entryRepository.deleteAll(entryRepository.findByReport(id));
         personRepository.deleteAll(personRepository.findByReport(id));
+        vehicleRepository.deleteAll(vehicleRepository.findByReport(id));
         repository.delete(report);
     }
 
@@ -204,9 +227,10 @@ class DailyReportServiceImpl implements DailyReportService {
                 throw new ValidationException("Person %s is twice in the list".formatted(person.personId()));
             }
         }
-        // A quien se conoce: a todo el que figura en algun equipo de construccion.
+        // A quien se conoce: a todo el que figura en algun equipo de construccion activo. Quien ya estaba en el
+        // parte se queda aunque su equipo se haya dado de baja: es una copia de aquel dia.
         Map<UUID, TeamPerson> known = new HashMap<>();
-        for (ProductionTeam team : teamRepository.findAll()) {
+        for (ProductionTeam team : teamRepository.findAllByActiveTrueOrderByCodeAsc()) {
             for (TeamPerson person : team.crew()) {
                 known.putIfAbsent(person.personId(), person);
             }
@@ -221,13 +245,52 @@ class DailyReportServiceImpl implements DailyReportService {
             }
             TeamPerson person = known.get(wantedPerson.personId());
             if (person == null) {
-                throw new ValidationException("Person %s is of no construction team: only they can be in a daily report"
+                throw new ValidationException("Person %s is of no active construction team: only they can be in a daily report"
                         .formatted(wantedPerson.personId()));
             }
             personRepository.save(person(report, report.getTeam(), person, wantedPerson.hours()));
         }
         personRepository.deleteAll(current.values());
         personRepository.flush();
+        return toResponse(touch(report));
+    }
+
+    @Override
+    @Transactional
+    public DailyReportResponse replaceVehicles(UUID id, ReportVehiclesRequest request) {
+        DailyReport report = editable(id);
+        Set<UUID> wanted = new HashSet<>();
+        for (UUID vehicleId : request.vehicleIds()) {
+            if (!wanted.add(vehicleId)) {
+                throw new ValidationException("Vehicle %s is twice in the list".formatted(vehicleId));
+            }
+        }
+        Map<UUID, DailyReportVehicle> current = vehicleRepository.findByReport(id).stream()
+                .collect(Collectors.toMap(DailyReportVehicle::getVehicleId, Function.identity()));
+        // El que ya estaba se queda como era ese dia; el nuevo tiene que ser un vehiculo activo de la flota, sea
+        // o no del equipo: uno prestado tambien trabaja.
+        Map<UUID, FleetVehicle> fleet = fleetRepository.findAllById(wanted.stream().filter(vehicleId -> !current.containsKey(vehicleId)).toList())
+                .stream().collect(Collectors.toMap(FleetVehicle::getId, Function.identity()));
+        for (UUID vehicleId : request.vehicleIds()) {
+            if (current.remove(vehicleId) != null) {
+                continue;
+            }
+            FleetVehicle vehicle = fleet.get(vehicleId);
+            if (vehicle == null) {
+                throw new ValidationException("Vehicle %s is not of the fleet: only its vehicles can be in a daily report".formatted(vehicleId));
+            }
+            if (!vehicle.isActive()) {
+                throw new ValidationException("Vehicle %s is not active: it cannot be added to a daily report".formatted(vehicle.getCode()));
+            }
+            vehicleRepository.save(DailyReportVehicle.builder()
+                    .report(report)
+                    .vehicleId(vehicle.getId())
+                    .vehicleCode(vehicle.getCode())
+                    .vehicleName(vehicle.getName())
+                    .build());
+        }
+        vehicleRepository.deleteAll(current.values());
+        vehicleRepository.flush();
         return toResponse(touch(report));
     }
 
@@ -319,11 +382,11 @@ class DailyReportServiceImpl implements DailyReportService {
         return toResponse(report);
     }
 
-    /** Cada revision es la cabecera del parte en ese momento; sus personas y sus lineas tienen su propio rastro. */
+    /** Cada revision es la cabecera del parte en ese momento; sus personas, sus vehiculos y sus lineas tienen su propio rastro. */
     @Override
     @Transactional(readOnly = true)
     public PageResponse<EntityRevisionResponse<DailyReportResponse>> findRevisions(UUID id, Pageable pageable) {
-        return auditService.findRevisions(DailyReport.class, id, report -> toResponse(report, List.of(), List.of()), pageable);
+        return auditService.findRevisions(DailyReport.class, id, report -> toResponse(report, List.of(), List.of(), List.of()), pageable);
     }
 
     // ------------------------------------------------------------------------------------------------
@@ -512,7 +575,7 @@ class DailyReportServiceImpl implements DailyReportService {
     private void publish(DailyReport report, String eventName) {
         List<DailyReportPerson> people = personRepository.findByReport(report.getId());
         events.publish(ProductionEvents.dailyReport(report, entryRepository.countByReport(report.getId()), people.size(),
-                hours(people), eventName));
+                hours(people), vehicleRepository.findByReport(report.getId()), eventName));
     }
 
     private static DailyReportPerson person(DailyReport report, ProductionTeam team, TeamPerson person, BigDecimal hours) {
@@ -536,10 +599,12 @@ class DailyReportServiceImpl implements DailyReportService {
     }
 
     private DailyReportResponse toResponse(DailyReport report) {
-        return toResponse(report, personRepository.findByReport(report.getId()), entryRepository.findByReport(report.getId()));
+        return toResponse(report, personRepository.findByReport(report.getId()), entryRepository.findByReport(report.getId()),
+                vehicleRepository.findByReport(report.getId()));
     }
 
-    private DailyReportResponse toResponse(DailyReport report, List<DailyReportPerson> people, List<ProgressEntry> entries) {
+    private DailyReportResponse toResponse(DailyReport report, List<DailyReportPerson> people, List<ProgressEntry> entries,
+                                           List<DailyReportVehicle> vehicles) {
         ProductionTeam team = report.getTeam();
         return new DailyReportResponse(report.getId(), report.getCode(), report.getReportDate(), report.getShift(), report.getStatus(),
                 team.getId(), team.getCode(), team.getName(), report.getExecutionPackageId(), report.getNotes(), report.getIncidents(),
@@ -548,7 +613,9 @@ class DailyReportServiceImpl implements DailyReportService {
                 hours(people), entries.stream().map(entry -> toResponse(entry, null)).toList(),
                 materialRepository.findByReport(report.getId()).stream().map(MaterialUsageServiceImpl::toResponse).toList(),
                 report.getSubmittedAt(), report.getSubmittedBy(), report.getApprovedAt(), report.getApprovedBy(), report.getRejectedAt(),
-                report.getRejectedBy(), report.getRejectionReason(), report.getVersion(), auditableMapper.toAuditMetadata(report));
+                report.getRejectedBy(), report.getRejectionReason(), report.getVersion(), auditableMapper.toAuditMetadata(report),
+                vehicles.stream().map(vehicle -> new ReportVehicleResponse(vehicle.getVehicleId(), vehicle.getVehicleCode(),
+                        vehicle.getVehicleName())).toList());
     }
 
     static ProgressEntryResponse toResponse(ProgressEntry entry, String warning) {

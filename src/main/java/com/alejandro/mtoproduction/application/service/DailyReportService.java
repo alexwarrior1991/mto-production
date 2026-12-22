@@ -10,6 +10,7 @@ import com.alejandro.mtoproduction.application.dto.report.DailyReportUpdateReque
 import com.alejandro.mtoproduction.application.dto.report.ProgressEntriesRequest;
 import com.alejandro.mtoproduction.application.dto.report.ProgressEntryResponse;
 import com.alejandro.mtoproduction.application.dto.report.ReportPeopleRequest;
+import com.alejandro.mtoproduction.application.dto.report.ReportVehiclesRequest;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkShift;
 import org.springframework.data.domain.Pageable;
@@ -25,7 +26,7 @@ public interface DailyReportService {
 
     DailyReportResponse patch(UUID id, MergePatch<DailyReportUpdateRequest> patch);
 
-    /** Borra un parte en borrador, con sus personas y sus lineas. */
+    /** Borra un parte en borrador, con sus personas, sus vehiculos y sus lineas. */
     void delete(UUID id);
 
     DailyReportResponse findById(UUID id);
@@ -35,6 +36,9 @@ public interface DailyReportService {
 
     /** Quien trabajo: la lista entera, que sustituye a la anterior. */
     DailyReportResponse replacePeople(UUID id, ReportPeopleRequest request);
+
+    /** Con que vehiculos se trabajo: la lista entera, que sustituye a la anterior y puede ir vacia. */
+    DailyReportResponse replaceVehicles(UUID id, ReportVehiclesRequest request);
 
     /** Registra una actividad sobre varios elementos, o unos metros sobre un canton. Cada linea trae su aviso, si lo hay. */
     List<ProgressEntryResponse> addEntries(UUID id, ProgressEntriesRequest request);

@@ -72,8 +72,14 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **Las ménsulas se siguen por su propio evento**: una ménsula cambiada no vuelve a publicar su perfil. El
   evento del perfil da de alta las que lista, que es lo que trae el republicado.
 - **Solo los equipos `CONSTRUCTION`** de `mto-resources` se guardan; los de mantenimiento se ignoran, y uno
-  que deja de ser de construcción se desactiva. Sus personas van en `jsonb` y `usernames` es de lo que sale
-  el ámbito.
+  que deja de ser de construcción se desactiva. Sus personas (con su `userId`) y sus vehículos (`vehicles`,
+  `V15`; sin la clave en el evento, su `defaultVehicle`) van en `jsonb`, y `usernames` es de lo que sale el
+  ámbito.
+- **La flota es otra foto** (`fleet_vehicle`, `V15`, `ResourcesVehicleHandler`, `mto.resources.vehicle.*` en la
+  misma cola con un segundo binding): lo mínimo de cada vehículo, con su marca dentro del upsert. Un parte nace
+  con la dotación y los vehículos de su equipo; a sus personas solo se añade quien es de un equipo **activo**, y
+  a sus vehículos (`PUT /daily-reports/{id}/vehicles`, la lista entera, vacía si se quiere) solo uno **activo**
+  de la flota, sea o no del equipo. Lo que ya estaba en el parte se queda: es una copia de aquel día.
 - **El paquete de una vía lo dicen sus perfiles** (la vista `track_execution_package`): un cantón, un
   seccionador y un aislador no lo traen. El perfil lo propaga a los seccionadores y aisladores de su vía.
 - **A qué perfiles aplica una actividad se decide en dos sitios que dicen lo mismo**: `WorkElement.admits`

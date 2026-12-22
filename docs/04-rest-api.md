@@ -10,13 +10,19 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Recurso | Rutas |
 |---|---|
 | Elementos | `GET /elements` (paginado: `search`, `type`, `trackId`, `executionPackageId`, `enabled`; por defecto en el orden físico de su vía), `GET /elements/{id}` |
-| Equipos | `GET /teams` (la lista entera: `active`, `executionPackageId`), `GET /teams/{id}` |
+| Equipos | `GET /teams` (la lista entera: `active`, `executionPackageId`), `GET /teams/{id}`; cada uno con sus `vehicles [{id, code, main}]` y, en cada persona, su `userId` |
+| Flota | `GET /vehicles` (la lista entera, por código: `active`): `{id, code, name, typeCode, typeName, mobility, active, available, operationalStatus}` |
 | Actividades | `GET /activities` (el catálogo entero, en su orden), `GET /activities/{code}`, `PATCH /activities/{code}` (nombre, orden, peso, activa), `GET /activities/{code}/revisions` |
 | Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=&system=` (cada propuesta dice su `system`; sin `anchorageCode`, `system` es `FLEXIBLE` o `TRAMWAY`, 400 si no), `GET /wire-runs/{id}/revisions` |
 
-| Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
+| Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `PUT /daily-reports/{id}/vehicles`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
 | Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks?executionPackageId=&stationId=` (con `stationId`, solo las vías que pasan por esa estación, sea la primera de la vía o no), `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
+
+Un parte trae `vehicles [{vehicleId, code, name}]`, por código. `PUT /daily-reports/{id}/vehicles` con
+`{"vehicleIds": [...]}` sustituye la lista entera (vacía la deja sin ninguno; 20 como mucho) y devuelve el parte:
+con `production-write`, solo en borrador (409 `RPT-001`), dentro del ámbito de quien escribe (403 `SCP-403`), y
+400 si un vehículo va dos veces, la flota no lo conoce o no está activo.
 
 Un tramo de tendido dice su **sistema** (`system`: `FLEXIBLE`, `TRAMWAY`, `RIGID`, `FEEDER` o `RETURN`; sin él en el
 alta, `FLEXIBLE`), y una actividad de tendido, a cuáles aplica (`wireSystems`). El `PATCH` de un tramo lo cambia

@@ -13,7 +13,7 @@ API **Spring Boot 4.1 / Java 25**. La documentación va numerada en [`docs/`](do
 | Qué | De quién | Cómo llega |
 |---|---|---|
 | Qué hay que construir (perfiles, ménsulas, seccionadores, aisladores) | `mto-configuration` | Eventos de datos maestros, a una foto propia |
-| Quién construye (equipos de construcción) | `mto-resources` | Eventos de equipo, a una foto propia |
+| Quién construye y con qué (equipos de construcción, con sus personas y sus vehículos, y la flota) | `mto-resources` | Eventos de equipo y de vehículo, a una foto propia |
 | El material que se gasta | `mto-stock` | Salida idempotente por su API, al enviar el parte, con la cuenta de servicio `mto-production-svc` |
 | Los avisos | `mto-notification` | Lee los eventos que este servicio publica (fase 5) |
 | Las pantallas | `mto-frontend` y `mto-backoffice` | Por `mto-gateway`, prefijo `/api/production` (fase 3) |
@@ -66,5 +66,5 @@ parte espera a sus salidas como mucho `APP_STOCK_SYNC_DEADLINE` (10 s), y lo que
 ## Carga inicial
 
 Tras desplegarlo por primera vez, lo que ya existía en los productores se trae republicándolo allí: los
-perfiles, seccionadores y aisladores en `mto-configuration` (Trabajos > Republicar) y los equipos en
+perfiles, seccionadores y aisladores en `mto-configuration` (Trabajos > Republicar) y los equipos y los vehículos en
 `mto-resources` (`POST /actuator/republish`).

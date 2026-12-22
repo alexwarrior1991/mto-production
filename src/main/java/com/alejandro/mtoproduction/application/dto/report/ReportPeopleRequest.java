@@ -8,7 +8,7 @@ import java.util.List;
 
 /**
  * Quien trabajo en un parte, la lista entera: la que llega sustituye a la anterior. Cada persona tiene que
- * ser de algun equipo de construccion (la del parte, o un refuerzo de otro).
+ * ser de algun equipo de construccion activo (la del parte, o un refuerzo de otro).
  *
  * <p>Ejemplo, {@code PUT /daily-reports/{id}/people}:</p>
  * <pre>{@code

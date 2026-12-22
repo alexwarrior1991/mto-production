@@ -20,6 +20,7 @@ public record ResourcesRabbitProperties(
         @NotBlank String exchange,
         @NotBlank String queue,
         @NotBlank String routingKey,
+        @NotBlank String vehicleRoutingKey,
         @NotBlank String deadLetterExchange,
         @NotBlank String deadLetterQueue,
         @NotBlank String deadLetterRoutingKey
@@ -29,6 +30,7 @@ public record ResourcesRabbitProperties(
         exchange = defaultIfBlank(exchange, ResourcesSourceRabbitMqNames.RESOURCES_EXCHANGE);
         queue = defaultIfBlank(queue, ResourcesSourceRabbitMqNames.PRODUCTION_RESOURCES_QUEUE);
         routingKey = defaultIfBlank(routingKey, ResourcesSourceRabbitMqNames.RESOURCES_TEAM_ROUTING_PATTERN);
+        vehicleRoutingKey = defaultIfBlank(vehicleRoutingKey, ResourcesSourceRabbitMqNames.RESOURCES_VEHICLE_ROUTING_PATTERN);
         deadLetterExchange = defaultIfBlank(deadLetterExchange, ResourcesSourceRabbitMqNames.PRODUCTION_RESOURCES_DEAD_LETTER_EXCHANGE);
         deadLetterQueue = defaultIfBlank(deadLetterQueue, ResourcesSourceRabbitMqNames.PRODUCTION_RESOURCES_DEAD_LETTER_QUEUE);
         deadLetterRoutingKey = defaultIfBlank(deadLetterRoutingKey, ResourcesSourceRabbitMqNames.PRODUCTION_RESOURCES_DEAD_LETTER_ROUTING_KEY);

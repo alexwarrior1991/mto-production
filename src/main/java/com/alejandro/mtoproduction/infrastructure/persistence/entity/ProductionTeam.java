@@ -67,6 +67,11 @@ public class ProductionTeam {
     @Column(name = "default_vehicle_code")
     private String defaultVehicleCode;
 
+    /** Los vehiculos del equipo; vacio en uno guardado antes de {@code V15} hasta su siguiente evento. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "vehicles", columnDefinition = "jsonb")
+    private List<TeamVehicle> vehicles;
+
     @Column(name = "source_sequence_number")
     private Long sourceSequenceNumber;
 
@@ -84,6 +89,10 @@ public class ProductionTeam {
             }
         }
         return crew;
+    }
+
+    public List<TeamVehicle> getVehicles() {
+        return vehicles == null ? List.of() : vehicles;
     }
 
     /** Si trabaja en ese paquete. Un equipo sin paquetes trabaja en cualquiera. */

@@ -5,7 +5,7 @@ import java.util.UUID;
 
 /**
  * Un equipo de construccion, tal como llego de {@code mto-resources}, con su mismo id. {@code crew} es quien
- * trabaja: el jefe y sus linemen, que es de lo que parte un parte diario.
+ * trabaja: el jefe y sus linemen, que es de lo que parte un parte diario, como de sus {@code vehicles}.
  */
 public record TeamResponse(
         UUID id,
@@ -18,6 +18,7 @@ public record TeamResponse(
         TeamPersonResponse chiefSupervisor,
         List<TeamPersonResponse> members,
         List<TeamPersonResponse> crew,
-        String defaultVehicleCode
+        String defaultVehicleCode,
+        List<TeamVehicleResponse> vehicles
 ) {
 }

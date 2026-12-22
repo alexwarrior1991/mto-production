@@ -11,7 +11,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-/** Un parte entero: quien trabajo, que se hizo y que material se gasto. */
+/** Un parte entero: quien trabajo y con que vehiculos, que se hizo y que material se gasto. */
 public record DailyReportResponse(
         UUID id,
         String code,
@@ -36,6 +36,7 @@ public record DailyReportResponse(
         String rejectedBy,
         String rejectionReason,
         Long version,
-        AuditMetadataResponse audit
+        AuditMetadataResponse audit,
+        List<ReportVehicleResponse> vehicles
 ) {
 }
