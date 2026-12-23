@@ -24,6 +24,12 @@ public interface DailyReportService {
 
     DailyReportResponse create(DailyReportRequest request);
 
+    /**
+     * Crea el parte una sola vez por {@code idempotencyKey} (la cabecera {@code Idempotency-Key}; {@code null}, sin
+     * ella): un reintento con la misma clave y el mismo cuerpo devuelve el que se creo, tal como esta ahora.
+     */
+    DailyReportResponse create(DailyReportRequest request, String idempotencyKey);
+
     DailyReportResponse patch(UUID id, MergePatch<DailyReportUpdateRequest> patch);
 
     /** Borra un parte en borrador, con sus personas, sus vehiculos y sus lineas. */
@@ -42,6 +48,9 @@ public interface DailyReportService {
 
     /** Registra una actividad sobre varios elementos, o unos metros sobre un canton. Cada linea trae su aviso, si lo hay. */
     List<ProgressEntryResponse> addEntries(UUID id, ProgressEntriesRequest request);
+
+    /** Registra el avance una sola vez por {@code idempotencyKey}: un reintento devuelve las lineas que creo y siguen en el parte. */
+    List<ProgressEntryResponse> addEntries(UUID id, ProgressEntriesRequest request, String idempotencyKey);
 
     void deleteEntry(UUID id, UUID entryId);
 

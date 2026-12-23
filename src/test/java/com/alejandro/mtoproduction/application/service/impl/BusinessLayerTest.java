@@ -52,6 +52,7 @@ import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
 import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
+import com.alejandro.mtoproduction.application.exception.IdempotencyKeyConflictException;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
 import com.alejandro.mtoproduction.application.exception.StaleVersionException;
 import com.alejandro.mtoproduction.application.exception.ValidationException;
@@ -181,6 +182,12 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     private RecordingEventPublisher events;
     @Autowired
     private MaterialUsageService materials;
+
+    @Autowired
+    private com.alejandro.mtoproduction.application.service.IdempotencyPurgeService idempotencyPurge;
+
+    @Autowired
+    private org.springframework.jdbc.core.JdbcTemplate jdbc;
     @Autowired
     private FakeStockClient stock;
     @Autowired
@@ -2422,6 +2429,121 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
         assertEquals(MaterialSyncStatus.PENDING, materials.sync(report.id(), line.id()).stockStatus());
         assertTrue(stock.outputs.isEmpty());
+    }
+
+    // ------------------------------------------------------------------------------------------------
+    // Escrituras idempotentes: la cabecera Idempotency-Key de quien escribe desde la obra
+    // ------------------------------------------------------------------------------------------------
+
+    /** La misma clave crea el parte una vez: el reintento recibe el que se creo. La clave es de quien la manda. */
+    @Test
+    void aRetryWithTheSameIdempotencyKeyCreatesTheReportOnce() {
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        String key = "mobile-" + UUID.randomUUID();
+        DailyReportRequest request = new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, "Primera", null);
+
+        DailyReportResponse created = reports.create(request, key);
+        // Sin la clave, repetirlo es el 409 de siempre: ese equipo ya tiene parte ese dia.
+        assertThrows(ReportRuleException.class, () -> reports.create(request));
+        assertEquals(created.id(), reports.create(request, key).id());
+
+        // La misma clave con otro cuerpo no es un reintento: es un error de quien llama, y no escribe nada.
+        assertThrows(IdempotencyKeyConflictException.class,
+                () -> reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, "Primera", null), key));
+
+        // De otra persona es otra peticion: corre entera, y choca con el parte que ya existe.
+        actAsSupervisor();
+        assertThrows(ReportRuleException.class, () -> reports.create(request, key));
+
+        assertThrows(ValidationException.class, () -> reports.create(request, "con espacio"));
+    }
+
+    /** Lo que mas duele duplicar: los metros de un canton. Con la clave, el reintento devuelve la linea que ya hizo. */
+    @Test
+    void aRetryOfMetresOnAWireRunRecordsThemOnce() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        profilesWithFoundation(track, ep, 1);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, BigDecimal.ZERO, new BigDecimal("1000"), null, null));
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        String key = "mobile-" + UUID.randomUUID();
+        ProgressEntriesRequest metres = new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("600"), null);
+
+        ProgressEntryResponse first = reports.addEntries(report, metres, key).getFirst();
+        // 600 + 600 no caben en 1000: sin la clave, el reintento seria un PRG-001.
+        assertThrows(ProgressRuleException.class, () -> reports.addEntries(report, metres));
+        // El mismo cuerpo con otros ceros es la misma peticion.
+        List<ProgressEntryResponse> again = reports.addEntries(report,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("600.000"), null), key);
+        assertEquals(List.of(first.id()), again.stream().map(ProgressEntryResponse::id).toList());
+        assertEquals(1, reports.findById(report).entries().size());
+
+        assertThrows(IdempotencyKeyConflictException.class, () -> reports.addEntries(report,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("100"), null), key));
+
+        // Dos a la vez con la misma clave: la segunda espera a la primera y recibe lo mismo.
+        String both = "mobile-" + UUID.randomUUID();
+        ProgressEntriesRequest more = new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("300"), null);
+        List<Throwable> failures = runAtOnce(() -> reports.addEntries(report, more, both), () -> reports.addEntries(report, more, both));
+        assertTrue(failures.isEmpty(), () -> "Neither fails: " + failures);
+        assertEquals(2, reports.findById(report).entries().size());
+
+        // Un reintento no exige que el parte siga en borrador: devuelve lo que hizo.
+        reports.submit(report);
+        assertEquals(first.id(), reports.addEntries(report, metres, key).getFirst().id());
+        assertThrows(ReportRuleException.class, () -> reports.addEntries(report, metres, "mobile-" + UUID.randomUUID()));
+    }
+
+    /** Una escritura rechazada se lleva su clave al revertir: el reintento corre como una peticion nueva. */
+    @Test
+    void aRejectedWriteLeavesItsIdempotencyKeyFree() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        profilesWithFoundation(track, ep, 1);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, BigDecimal.ZERO, new BigDecimal("1000"), null, null));
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        String key = "mobile-" + UUID.randomUUID();
+        ProgressEntriesRequest tooMany = new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("1500"), null);
+
+        assertThrows(ProgressRuleException.class, () -> reports.addEntries(report, tooMany, key));
+        // Ni un reintento con respuesta guardada ni un IDEM-001: la regla se comprueba otra vez.
+        assertThrows(ProgressRuleException.class, () -> reports.addEntries(report, tooMany, key));
+        // Y la clave sigue libre para la peticion corregida.
+        assertEquals(1, reports.addEntries(report,
+                new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("400"), null), key).size());
+    }
+
+    /** El material de un parte se apunta una vez por clave, y una clave vieja se olvida. */
+    @Test
+    void aRetryOfAMaterialLineWritesItOnceAndOldKeysAreForgotten() {
+        long ep = randomId();
+        UUID team = constructionTeam(ep);
+        DailyReportRequest reportRequest = new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null);
+        String reportKey = "mobile-" + UUID.randomUUID();
+        UUID report = reports.create(reportRequest, reportKey).id();
+        String key = "mobile-" + UUID.randomUUID();
+        UUID material = UUID.randomUUID();
+        UUID warehouse = UUID.randomUUID();
+
+        MaterialUsageResponse line = materials.add(report, new MaterialUsageRequest(material, warehouse, new BigDecimal("12.5"), null), key);
+        assertEquals(line.id(), materials.add(report, new MaterialUsageRequest(material, warehouse, new BigDecimal("12.500000"), null), key).id());
+        assertEquals(1, materials.findByReport(report).size());
+        assertThrows(IdempotencyKeyConflictException.class,
+                () -> materials.add(report, new MaterialUsageRequest(material, warehouse, BigDecimal.ONE, null), key));
+
+        // Quitada la linea, el reintento dice que ya no existe: no la vuelve a crear.
+        materials.delete(report, line.id());
+        assertThrows(NotFoundException.class, () -> materials.add(report, new MaterialUsageRequest(material, warehouse, new BigDecimal("12.5"), null), key));
+
+        // Pasado el plazo la clave se olvida, y un reintento es una peticion nueva: choca con el parte que ya existe.
+        jdbc.update("update idempotent_request set created_at = now() - interval '31 days' where idempotency_key = ?", reportKey);
+        assertTrue(idempotencyPurge.purge() >= 1);
+        assertThrows(ReportRuleException.class, () -> reports.create(reportRequest, reportKey));
+        // Las recientes siguen: la del material no se ha tocado.
+        assertEquals(1, jdbc.queryForObject("select count(*) from idempotent_request where idempotency_key = ?", Integer.class, key));
     }
 
     private UUID constructionTeam(long executionPackageId) {

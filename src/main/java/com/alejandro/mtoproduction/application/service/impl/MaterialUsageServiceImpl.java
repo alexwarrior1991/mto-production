@@ -72,14 +72,16 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
     private final EntityManager entityManager;
     private final TransactionTemplate transaction;
     private final TransactionTemplate readOnly;
+    private final IdempotentRequests idempotency;
     /** Un hilo virtual por conversacion con el almacen: quien la espera puede dejar de esperarla. */
     private final ExecutorService conversations = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("stock-sync-", 0).factory());
     private volatile Duration deadline;
 
     MaterialUsageServiceImpl(DailyReportRepository reportRepository, MaterialUsageRepository repository, ProductionScope scope,
                              StockClient stock, Clock clock, EntityManager entityManager, PlatformTransactionManager transactionManager,
-                             StockSyncProperties syncProperties) {
+                             StockSyncProperties syncProperties, IdempotentRequests idempotency) {
         this.deadline = syncProperties.deadline();
+        this.idempotency = idempotency;
         this.reportRepository = reportRepository;
         this.repository = repository;
         this.scope = scope;
@@ -112,10 +114,20 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
 
     @Override
     public MaterialUsageResponse add(UUID reportId, MaterialUsageRequest request) {
+        return add(reportId, request, null);
+    }
+
+    @Override
+    public MaterialUsageResponse add(UUID reportId, MaterialUsageRequest request, String idempotencyKey) {
         // La copia del material se pide antes de abrir la transaccion. Si el almacen no contesta, la linea se
         // apunta sin ella: lo que importa son los ids, y el nombre lo pintan las pantallas.
         StockMaterial material = lookUp(request.materialId());
         return transaction.execute(status -> {
+            // Lo primero de la transaccion: si esta clave ya apunto su linea, es esa, tal como esta ahora.
+            Optional<List<UUID>> before = idempotency.claim(IdempotentRequests.ADD_MATERIAL, idempotencyKey, reportId, request);
+            if (before.isPresent()) {
+                return toResponse(lineOf(reportId, before.get().getFirst()));
+            }
             DailyReport report = editable(reportId);
             MaterialUsage usage = repository.saveAndFlush(MaterialUsage.builder()
                     .report(report)
@@ -128,6 +140,7 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
                     .notes(request.notes() == null || request.notes().isBlank() ? null : request.notes().trim())
                     .build());
             touch(report);
+            idempotency.complete(IdempotentRequests.ADD_MATERIAL, idempotencyKey, List.of(usage.getId()));
             return toResponse(usage);
         });
     }

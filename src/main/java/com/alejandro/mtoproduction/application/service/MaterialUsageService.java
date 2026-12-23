@@ -17,6 +17,9 @@ public interface MaterialUsageService {
 
     MaterialUsageResponse add(UUID reportId, MaterialUsageRequest request);
 
+    /** Apunta el material una sola vez por {@code idempotencyKey}: un reintento devuelve la linea que creo. */
+    MaterialUsageResponse add(UUID reportId, MaterialUsageRequest request, String idempotencyKey);
+
     /** De un borrador, y solo si su material no ha salido ya del almacen. */
     void delete(UUID reportId, UUID lineId);
 

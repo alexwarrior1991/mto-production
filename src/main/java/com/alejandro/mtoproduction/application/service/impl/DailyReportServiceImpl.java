@@ -72,6 +72,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -112,10 +113,23 @@ class DailyReportServiceImpl implements DailyReportService {
     private final EntityAuditService auditService;
     private final Clock clock;
     private final EntityManager entityManager;
+    private final IdempotentRequests idempotency;
 
     @Override
     @Transactional
     public DailyReportResponse create(DailyReportRequest request) {
+        return create(request, null);
+    }
+
+    @Override
+    @Transactional
+    public DailyReportResponse create(DailyReportRequest request, String idempotencyKey) {
+        // Lo primero: si esta clave ya creo un parte, es ese, tal como esta ahora, y no se vuelve a comprobar nada.
+        Optional<List<UUID>> before = idempotency.claim(IdempotentRequests.CREATE_REPORT, idempotencyKey, request);
+        if (before.isPresent()) {
+            UUID created = before.get().getFirst();
+            return toResponse(repository.findById(created).orElseThrow(() -> new NotFoundException("Daily report", created)));
+        }
         ProductionTeam team = teamRepository.findById(request.teamId()).orElseThrow(() -> new NotFoundException("Team", request.teamId()));
         if (!team.isActive()) {
             throw new ReportRuleException("Team %s is not active: it cannot have a new daily report".formatted(team.getCode()));
@@ -154,6 +168,7 @@ class DailyReportServiceImpl implements DailyReportService {
                     .build());
         }
         vehicleRepository.flush();
+        idempotency.complete(IdempotentRequests.CREATE_REPORT, idempotencyKey, List.of(report.getId()));
         return toResponse(report);
     }
 
@@ -297,6 +312,20 @@ class DailyReportServiceImpl implements DailyReportService {
     @Override
     @Transactional
     public List<ProgressEntryResponse> addEntries(UUID id, ProgressEntriesRequest request) {
+        return addEntries(id, request, null);
+    }
+
+    @Override
+    @Transactional
+    public List<ProgressEntryResponse> addEntries(UUID id, ProgressEntriesRequest request, String idempotencyKey) {
+        // Lo primero, antes de bloquear el parte: un reintento no exige que siga en borrador, devuelve lo que hizo.
+        Optional<List<UUID>> before = idempotency.claim(IdempotentRequests.ADD_ENTRIES, idempotencyKey, id, request);
+        if (before.isPresent()) {
+            // Las que sigan en el parte, en el orden en que se crearon; el aviso de orden fue de la primera respuesta.
+            Map<UUID, ProgressEntry> stored = entryRepository.findAllById(before.get()).stream()
+                    .collect(Collectors.toMap(ProgressEntry::getId, Function.identity()));
+            return before.get().stream().map(stored::get).filter(Objects::nonNull).map(entry -> toResponse(entry, null)).toList();
+        }
         DailyReport report = editable(id);
         String code = request.activityCode().trim().toUpperCase(Locale.ROOT);
         WorkActivity activity = activityRepository.findByCode(code)
@@ -312,6 +341,7 @@ class DailyReportServiceImpl implements DailyReportService {
                 ? List.of(recordOnWireRun(report, activity, request))
                 : recordOnElements(report, activity, request);
         touch(report);
+        idempotency.complete(IdempotentRequests.ADD_ENTRIES, idempotencyKey, recorded.stream().map(ProgressEntryResponse::id).toList());
         return recorded;
     }
 
