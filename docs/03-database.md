@@ -23,6 +23,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V13__add_catenary_systems` | El enumerado `wire_system` y `wire_run.system` (por defecto `FLEXIBLE`; también en `_aud`); `work_element.rigid`; `work_activity.wire_systems` (y `_aud`), con su `CHECK` (lo lleva una actividad de cantón, y solo ella); el izado y el vestido de poste y las actividades de ménsula pasan a `CONVENTIONAL`; y cinco actividades nuevas: `RIGID_SUPPORT`, `RIGID_BAR_ASSEMBLY`, `RIGID_CONTACT_WIRE`, `FEEDER_CABLE` y `RETURN_CABLE` |
 | `V15__add_vehicles_to_teams_and_reports` | `production_team.vehicles` (`jsonb`, `[{id, code, main}]`; los equipos ya guardados, sin ninguno hasta su siguiente evento); `fleet_vehicle`, la foto mínima de la flota de `mto-resources`; y `daily_report_vehicle` con su gemela `_aud` y sus índices |
 | `V14__add_support_type_to_work_element` | `work_element.support_type_code`: el tipo de soporte del perfil tal como llega; lo usa la propuesta de cantones para no partir un tramo de rígida en un perfil que no dice el suyo |
+| `V16__create_idempotent_request` | `idempotent_request`: las claves de la cabecera `Idempotency-Key` de crear un parte, registrar avance y apuntar material, únicas por `(operation, created_by, idempotency_key)`, con la huella de lo que pedían y los ids de lo que crearon |
 
 ## Tablas
 
@@ -56,6 +57,8 @@ Lo que decide la base sobre el avance:
 Índices de `work_element`: `(track_id, type, order_in_track, kp, id)` para la tira de una vía,
 `(execution_package_id, type) where enabled` para el avance por paquete y `(parent_source_id)` para lo que
 un perfil propaga.
+| `idempotent_request` | Una fila por escritura con `Idempotency-Key`: la operación, de quién es la clave, la huella de lo pedido y los ids de lo creado. Se olvida a los 30 días (`app.idempotency.retention`) | `IdempotentRequests`, SQL nativo con `on conflict do nothing`, dentro de la transacción de la escritura | No |
+
 
 ## Identificadores
 

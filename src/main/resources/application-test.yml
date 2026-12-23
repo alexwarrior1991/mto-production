@@ -43,6 +43,10 @@ app:
       listener-enabled: ${APP_RABBITMQ_MASTER_DATA_LISTENER_ENABLED:false}
     resources:
       listener-enabled: ${APP_RABBITMQ_RESOURCES_LISTENER_ENABLED:false}
+  # La purga de las claves de idempotencia tampoco corre sola: BusinessLayerTest la llama.
+  idempotency:
+    purge:
+      enabled: false
   # La purga del inbox tampoco corre sola: BusinessLayerTest la llama.
   inbox:
     purge:

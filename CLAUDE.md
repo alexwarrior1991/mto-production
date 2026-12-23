@@ -119,6 +119,14 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **Lo que decide la base lo decide dentro de la sentencia**: un elemento se hace una vez por actividad
   (índice único parcial), los metros de un cantón no pasan de su longitud (con su fila bloqueada), un parte
   por equipo, fecha y turno.
+- **Crear un parte, registrar avance y apuntar material admiten `Idempotency-Key`** (`IdempotentRequests`,
+  `idempotent_request`, `V16`: la pieza de `mto-stock`, más simple), para quien escribe desde la obra
+  (`mto-mobile`) y se queda sin respuesta. `claim` es **lo primero de la transacción de la escritura**, antes
+  de bloquear el parte: un `insert … on conflict do nothing` cuyo recuento es la respuesta. Ya hecha y con el
+  mismo cuerpo, se devuelve lo que creó, tal como está ahora y sin volver a comprobar nada; con otro cuerpo,
+  409 `IDEM-001`. Una escritura rechazada se lleva su clave al revertir. La clave es del usuario del token y
+  de la operación, y se purga a los 30 días (`app.idempotency.*`, apagada en los tests, que la llaman). Una
+  escritura nueva que no se pueda repetir sin duplicar la reclama igual.
 - **Toda escritura sobre un parte empieza por su fila bloqueada** (`DailyReportRepository.findByIdForUpdate`),
   y dentro del ámbito de quien escribe (`ProductionScope`, 403 `SCP-403`). Solo un borrador se edita; tocar
   sus personas o sus líneas sube su versión.
@@ -189,7 +197,7 @@ Una clase por capa; se añaden métodos, no clases: `MtoProductionApplicationTes
 Tomcat contra un PostgreSQL real, los hilos virtuales y que un `@Scheduled` bloqueado no para a los demás),
 `ApiAuthorizationRulesTest` (controladores sonda en las rutas reales), `SecurityLayerTest`,
 `MessagingLayerTest` (los dos consumidores, la topología y los ejemplos de los productores copiados en
-`src/test/resources/contracts/`), `BusinessLayerTest` (los servicios y los manejadores **contra un
+`src/test/resources/contracts/`), `BusinessLayerTest` (los servicios y los manejadores, y las escrituras con `Idempotency-Key`, **contra un
 PostgreSQL real** con el contexto entero y un `RecordingEventPublisher` `@Primary`, como en `mto-resources`:
 las reglas son de filas; cada caso crea lo suyo con ids aleatorios porque la base se comparte, y los
 ejemplos de los productores pasan por el manejador real hasta la fila; lo que solo decide la base se prueba

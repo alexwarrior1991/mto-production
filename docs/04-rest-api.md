@@ -123,10 +123,30 @@ Todos con la misma forma, la de `mto-resources` y `mto-maintenance`, que las dos
 | `PRG-001` | 409 | El elemento ya tiene hecha esa actividad, los metros pasan de la longitud del cantón, o la longitud de un cantón baja de lo ya registrado sobre él |
 | `SCP-403` | 403 | El parte es de un equipo fuera del ámbito de quien escribe |
 | `CON-001` | 409 | Versión vieja: otra persona guardó antes |
+| `IDEM-001` | 409 | La misma `Idempotency-Key` ya se usó con otra petición. No se escribe nada |
 | `VAL-001` | 400 | Petición no válida |
 | `APP-503` | 503 | La base no dio una conexión a tiempo (10 s); transitorio, con `Retry-After` |
 | `<AGR>-404` | 404 | No existe: `RPT` (parte), `PRG` (línea), `WRN` (cantón), `WAC` (actividad), `TGT` (objetivo), `ELM` (elemento), `PTM` (equipo). Prefijos propios, que no repiten los de otros servicios (`ACT-404` es de `mto-notification`, `TEA-*` y `MAT-*` de `mto-maintenance`) |
 | `WRN-409` | 409 | Ya hay un cantón con ese código en esa vía |
+
+## Escrituras idempotentes
+
+`POST /daily-reports`, `POST /daily-reports/{id}/entries` y `POST /daily-reports/{id}/materials` admiten la
+cabecera opcional `Idempotency-Key` (de 1 a 255 caracteres ASCII visibles, que elige el cliente). Es para
+quien escribe desde la obra (`mto-mobile`), que puede quedarse sin respuesta y no saber si se aplicó: sin
+ella, un reintento duplicaría los metros de un cantón o una línea de material.
+
+- Un reintento con **la misma clave y el mismo cuerpo** no escribe nada y responde con lo que creó la
+  primera petición, **tal como está ahora** y sin volver a comprobar ninguna regla: el parte, las líneas de
+  avance que sigan en él (sin su `warning`, que fue de la primera respuesta) o la línea de material. Lo
+  que se borró después es su 404.
+- La misma clave con **otro cuerpo** (u otro parte) es 409 `IDEM-001`.
+- Una escritura rechazada no gasta su clave: el reintento corre como una petición nueva.
+- La clave es de quien la manda (el usuario del token) y de la operación, y se olvida 30 días después de
+  su primer uso (`app.idempotency.retention`): pasado ese plazo, un reintento es una petición nueva.
+- Sin la cabecera, nada cambia. Las demás escrituras de un parte no la necesitan: las listas enteras
+  (`PUT /people`, `PUT /vehicles`) se pueden repetir, un `PATCH` lleva su `version`, y enviar un parte ya
+  enviado es su 409 `RPT-001`.
 
 ## Paginación
 

@@ -2,6 +2,7 @@ package com.alejandro.mtoproduction.infrastructure.web.exception;
 
 import com.alejandro.mtoproduction.application.exception.BusinessException;
 import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
+import com.alejandro.mtoproduction.application.exception.IdempotencyKeyConflictException;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
 import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
 import com.alejandro.mtoproduction.application.exception.ReportRuleException;
@@ -39,6 +40,7 @@ final class BusinessErrorCodeResolver {
             case ProgressRuleException ignored -> "PRG-001";
             case ScopeDeniedException ignored -> "SCP-403";
             case StaleVersionException ignored -> "CON-001";
+            case IdempotencyKeyConflictException ignored -> "IDEM-001";
             case ValidationException ignored -> "VAL-001";
             default -> "BUS-001";
         };
