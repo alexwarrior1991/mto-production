@@ -39,6 +39,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -55,6 +56,13 @@ import java.util.UUID;
 @Tag(name = "Daily Reports")
 public class DailyReportController {
 
+    static final String IDEMPOTENCY_KEY = "Idempotency-Key";
+
+    static final String IDEMPOTENCY_KEY_DESCRIPTION = "Optional, 1 to 255 visible ASCII characters, chosen by the client. A retry with "
+            + "the same key and the same body writes nothing and answers with what the first request created, as it is now; the same "
+            + "key with a different body is 409 IDEM-001. Keys belong to the authenticated caller and to the operation, and are "
+            + "forgotten 30 days after their first use (by default): a retry after that is a new request.";
+
     private final DailyReportService reportService;
     private final MaterialUsageService materialService;
 
@@ -62,8 +70,10 @@ public class DailyReportController {
             + "execution packages. Born as a draft with the crew of the team at 8 hours each and the vehicles of the team. 409 RPT-001 when the team already has "
             + "one for that date and shift; 403 SCP-403 when the team is out of the scope of whoever writes.")
     @PostMapping
-    public ResponseEntity<DailyReportResponse> create(@Valid @RequestBody DailyReportRequest request) {
-        DailyReportResponse response = reportService.create(request);
+    public ResponseEntity<DailyReportResponse> create(
+            @Parameter(description = IDEMPOTENCY_KEY_DESCRIPTION) @RequestHeader(name = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody DailyReportRequest request) {
+        DailyReportResponse response = reportService.create(request, idempotencyKey);
         return ResponseEntity.created(URI.create(ProductionApiPaths.DAILY_REPORTS + "/" + response.id())).body(response);
     }
 
@@ -123,8 +133,11 @@ public class DailyReportController {
             + "Each line may carry a warning (the previous activity is not recorded yet): it is saved all the same. 409 PRG-001 when "
             + "an element already has that activity recorded, or the metres do not fit in the wire run.")
     @PostMapping("/{id}/entries")
-    public ResponseEntity<List<ProgressEntryResponse>> addEntries(@PathVariable UUID id, @Valid @RequestBody ProgressEntriesRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(reportService.addEntries(id, request));
+    public ResponseEntity<List<ProgressEntryResponse>> addEntries(
+            @PathVariable UUID id,
+            @Parameter(description = IDEMPOTENCY_KEY_DESCRIPTION) @RequestHeader(name = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody ProgressEntriesRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(reportService.addEntries(id, request, idempotencyKey));
     }
 
     @Operation(summary = "Remove a progress line", description = "From a draft. With production-write: it is what whoever wrote it "
@@ -152,8 +165,11 @@ public class DailyReportController {
     @Operation(summary = "Record material used", description = "On a draft: a material and a warehouse of mto-stock, by their ids, and "
             + "how much. Nothing leaves the warehouse until the report is submitted.")
     @PostMapping("/{id}/materials")
-    public ResponseEntity<MaterialUsageResponse> addMaterial(@PathVariable UUID id, @Valid @RequestBody MaterialUsageRequest request) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(materialService.add(id, request));
+    public ResponseEntity<MaterialUsageResponse> addMaterial(
+            @PathVariable UUID id,
+            @Parameter(description = IDEMPOTENCY_KEY_DESCRIPTION) @RequestHeader(name = IDEMPOTENCY_KEY, required = false) String idempotencyKey,
+            @Valid @RequestBody MaterialUsageRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(materialService.add(id, request, idempotencyKey));
     }
 
     @Operation(summary = "Remove a material line", description = "From a draft, with production-write. 409 RPT-001 if its material "

@@ -5,6 +5,7 @@ import com.alejandro.mtoproduction.application.dto.error.ValidationError;
 import com.alejandro.mtoproduction.application.exception.BusinessException;
 import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
+import com.alejandro.mtoproduction.application.exception.IdempotencyKeyConflictException;
 import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
 import com.alejandro.mtoproduction.application.exception.ReportRuleException;
 import com.alejandro.mtoproduction.application.exception.ScopeDeniedException;
@@ -102,6 +103,12 @@ public class GlobalExceptionHandler {
      * 409 CON-001: la peticion trae una version vieja, o dos escrituras se cruzaron y Hibernate
      * rechazo la segunda. Nada se ha escrito; quien llama relee y decide.
      */
+    /** 409 IDEM-001: la misma Idempotency-Key con otra peticion. No se ha escrito nada. */
+    @ExceptionHandler(IdempotencyKeyConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleIdempotencyKeyConflict(IdempotencyKeyConflictException exception, HttpServletRequest request) {
+        return businessResponse(exception, HttpStatus.CONFLICT, request);
+    }
+
     @ExceptionHandler(StaleVersionException.class)
     public ResponseEntity<ApiErrorResponse> handleStaleVersion(StaleVersionException exception, HttpServletRequest request) {
         return businessResponse(exception, HttpStatus.CONFLICT, request);

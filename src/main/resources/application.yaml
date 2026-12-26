@@ -287,6 +287,15 @@ app:
       max-batches-per-run: 20
       fixed-delay: 1h
 
+  # Las claves de idempotencia de las escrituras de un parte (la cabecera Idempotency-Key). Una clave solo
+  # hace falta mientras su peticion pueda volver a llegar: un dispositivo sin cobertura que reintenta al
+  # recuperarla. Pasado el plazo, un reintento es una peticion nueva.
+  idempotency:
+    retention: ${APP_IDEMPOTENCY_RETENTION:30d}
+    purge:
+      enabled: ${APP_IDEMPOTENCY_PURGE_ENABLED:true}
+      # Una vez al dia, de madrugada, en la zona del servidor.
+      cron: "${APP_IDEMPOTENCY_PURGE_CRON:0 17 4 * * *}"
   # El inbox de lo que se consume (los turnos de mto-maintenance, las posiciones de mto-field y los puntos
   # de acceso de mto-configuration). La fila de un mensaje aplicado solo hace falta mientras pueda volver
   # a llegar con el mismo identificador: una reentrega del broker (segundos), un reintento del outbox del
