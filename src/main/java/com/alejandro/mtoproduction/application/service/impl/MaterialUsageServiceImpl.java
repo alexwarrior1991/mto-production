@@ -11,6 +11,7 @@ import com.alejandro.mtoproduction.application.exception.ValidationException;
 import com.alejandro.mtoproduction.application.service.MaterialUsageService;
 import com.alejandro.mtoproduction.application.service.StockClient;
 import com.alejandro.mtoproduction.application.service.StockClient.StockMaterial;
+import com.alejandro.mtoproduction.application.service.StockClient.StockOrigin;
 import com.alejandro.mtoproduction.configuration.stock.StockSyncProperties;
 import com.alejandro.mtoproduction.domain.model.ReportRules;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReport;
@@ -292,7 +293,8 @@ class MaterialUsageServiceImpl implements MaterialUsageService {
                 continue;
             }
             CompletableFuture<Void> output = CompletableFuture.runAsync(() -> stock.output(line.materialId(), line.warehouseId(),
-                    armed.projectId(), line.quantity(), line.reportCode(), line.notes(), IDEMPOTENCY_PREFIX + line.lineId()), conversations);
+                    armed.projectId(), line.quantity(), line.reportCode(), line.notes(),
+                    StockOrigin.ofReport(line.reportId(), line.reportCode()), IDEMPOTENCY_PREFIX + line.lineId()), conversations);
             if (!finished(output, deadlineAt)) {
                 output.whenComplete((done, failure) -> LOGGER.info("mto-stock answered for material line {} after the deadline ({}): it stays "
                         + "FAILED and the retry settles it with its idempotency key", line.lineId(), failure == null ? "done" : failure.toString()));

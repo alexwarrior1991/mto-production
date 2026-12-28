@@ -20,6 +20,7 @@ import java.net.UnknownHostException;
 import java.net.http.HttpConnectTimeoutException;
 import java.nio.channels.UnresolvedAddressException;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -98,10 +99,14 @@ public class RestClientStockClient implements StockClient {
      * El cuerpo no lleva {@code occurredAt}: stock la pone al recibir la salida, y una hora de este lado
      * cambiaria de un intento a otro. Con la clave, stock solo reconoce un reintento si el cuerpo es el mismo;
      * si no, responde 409 {@code IDEM-001}. Lo que va a {@code null} no viaja.
+     *
+     * <p>{@code origin} viaja como {@code {type, id, code}}, con el tipo {@code PRODUCTION_REPORT}: es lo unico
+     * del cuerpo que mto-stock deja fuera de esa huella, asi que anadirlo no convierte en 409 el reintento de
+     * una salida que se pidio sin el. Un mto-stock anterior ignora la clave.</p>
      */
     @Override
     public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                       String idempotencyKey) {
+                       StockOrigin origin, String idempotencyKey) {
         call("output " + quantity + " of " + materialId, () -> {
             Map<String, Object> body = new HashMap<>();
             body.put("materialId", materialId);
@@ -115,6 +120,13 @@ public class RestClientStockClient implements StockClient {
             }
             if (notes != null) {
                 body.put("notes", notes);
+            }
+            if (origin != null) {
+                Map<String, Object> from = new LinkedHashMap<>();
+                from.put("type", StockOrigin.PRODUCTION_REPORT);
+                from.put("id", origin.id());
+                from.put("code", origin.code());
+                body.put("origin", from);
             }
             restClient.post().uri(OUTPUTS).headers(headers -> {
                 if (idempotencyKey != null) {
