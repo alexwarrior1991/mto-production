@@ -282,4 +282,62 @@ class DomainModelTest {
         assertEquals(0, new BigDecimal("400").compareTo(clipped.getFirst().high()));
         assertFalse(clipped.getFirst().assumed());
     }
+
+    /** Marcar a mano un canton rellena lo que falta, con su sitio si se sabe, y nunca pasa de su longitud. */
+    @Test
+    void markingAWireRunFillsOnlyWhatIsMissingOfIt() {
+        WireRunFill.Run run = new WireRunFill.Run(new BigDecimal("1000"), new BigDecimal("2000"), new BigDecimal("1000"));
+        assertEquals(List.of("1000@1000-2000"), fill(run, List.of(), null, null), "Nothing yet: the whole of it");
+
+        // Con el centro ya hecho en un parte: lo de antes y lo de despues.
+        List<WireRunFill.Recorded> middle = List.of(recorded("200", "1600", "1400"));
+        assertEquals(List.of("400@1000-1400", "400@1600-2000"), fill(run, middle, null, null));
+        // Entre dos KP, en el sentido que sea, solo lo que cae dentro y falta; y lo de fuera del canton no cuenta.
+        assertEquals(List.of("100@1300-1400", "50@1600-1650"), fill(run, middle, "1650", "1300"));
+        assertEquals(List.of("300@1700-2000"), fill(run, middle, "1700", "9000"));
+        assertEquals(List.of(), fill(run, middle, "1450", "1550"), "Already done there");
+        assertEquals(List.of(), fill(run, middle, "2000", "2500"), "It only touches its end");
+
+        // Con metros que no dicen donde, lo que falta tampoco se sabe donde va.
+        assertEquals(List.of("700@?"), fill(run, List.of(recorded("300", null, null)), null, null));
+        assertEquals(List.of("50@1000-2000"), fill(run, List.of(recorded("950", null, null)), "1000", "2000").stream()
+                .map(piece -> piece.replace("?", "1000-2000")).toList(), "Never more than what is left");
+        assertEquals(List.of(), fill(run, List.of(recorded("1000", null, null)), null, null), "It is already whole");
+    }
+
+    /** La longitud del hilo no siempre es la distancia entre los KP: marcado por partes llega justo a ella. */
+    @Test
+    void aWireRunMarkedInPartsReachesExactlyItsLength() {
+        WireRunFill.Run longer = new WireRunFill.Run(new BigDecimal("0"), new BigDecimal("900"), new BigDecimal("1000"));
+        assertEquals(List.of("333.333@0-300"), fill(longer, List.of(), "0", "300"));
+        List<WireRunFill.Recorded> first = List.of(recorded("333.333", "0", "300"));
+        assertEquals(List.of("333.333@300-600"), fill(longer, first, "300", "600"));
+        assertEquals(List.of("333.334@600-900"), fill(longer, List.of(first.getFirst(), recorded("333.333", "300", "600")), "600", "900"));
+        // Los tramos ya lo cubren y le faltan metros: solo se completa marcando el canton entero.
+        List<WireRunFill.Recorded> covered = List.of(recorded("900", "0", "900"));
+        assertEquals(List.of("100@?"), fill(longer, covered, null, null));
+        assertEquals(List.of(), fill(longer, covered, "100", "200"));
+
+        // Kilometrado hacia atras, y uno que no mide nada entre sus KP.
+        assertEquals(List.of("500@100-600"), fill(new WireRunFill.Run(new BigDecimal("600"), new BigDecimal("100"), new BigDecimal("500")),
+                List.of(), null, null));
+        WireRunFill.Run point = new WireRunFill.Run(new BigDecimal("50"), new BigDecimal("50"), new BigDecimal("80"));
+        assertEquals(List.of("80@?"), fill(point, List.of(), null, null));
+        assertEquals(List.of("80@?"), fill(point, List.of(), "0", "100"));
+        assertEquals(List.of(), fill(point, List.of(), "60", "100"));
+    }
+
+    private static WireRunFill.Recorded recorded(String metres, String from, String to) {
+        return new WireRunFill.Recorded(new BigDecimal(metres), from == null ? null : new BigDecimal(from), to == null ? null : new BigDecimal(to));
+    }
+
+    private static List<String> fill(WireRunFill.Run run, List<WireRunFill.Recorded> recorded, String from, String to) {
+        return WireRunFill.missing(run, recorded, from == null ? null : new BigDecimal(from), to == null ? null : new BigDecimal(to)).stream()
+                .map(piece -> plain(piece.metres()) + "@" + (piece.fromKp() == null ? "?" : plain(piece.fromKp()) + "-" + plain(piece.toKp())))
+                .toList();
+    }
+
+    private static String plain(BigDecimal value) {
+        return value.signum() == 0 ? "0" : value.stripTrailingZeros().toPlainString();
+    }
 }

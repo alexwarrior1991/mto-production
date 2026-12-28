@@ -17,6 +17,9 @@ No se auditan, a propósito:
 
 - lo que solo escribe SQL nativo, que Envers no ve: `inbox_message`, `outbox_message`, y las fotos de otros
   servicios (`work_element`, `production_team`, `fleet_vehicle`);
+- el avance puesto a mano, que también es SQL nativo (marcar un paquete entero son miles de filas): sus líneas de
+  `progress_entry` no dejan revisión, y su rastro es su marca (`progress_marking`), que dice qué se marcó, quién y
+  cuándo, y quién y cuándo la deshizo;
 - lo que ya es su propio historial.
 
 `JpaEntityModelTest` vigila el reparto. El historial se lee en `GET /<recurso>/{id}/revisions`.

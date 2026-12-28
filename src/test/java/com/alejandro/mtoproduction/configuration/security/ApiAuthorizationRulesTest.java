@@ -71,7 +71,7 @@ class ApiAuthorizationRulesTest {
     void readingNeedsProductionReadAndNothingElseImpliesIt() throws Exception {
         for (String path : new String[]{"/progress", "/progress/tracks", "/progress/teams", "/tracks/52/progress", "/daily-reports",
                 "/daily-reports/1/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/EARTHING/revisions", "/targets",
-                "/elements", "/teams", "/vehicles"}) {
+                "/elements", "/teams", "/vehicles", "/progress/markings", "/progress/markings/status"}) {
             expect(get(API + path), 200, READ);
         }
         expect(get(API + "/progress"), 403, WRITE, SUPERVISE, DELETE);
@@ -114,6 +114,17 @@ class ApiAuthorizationRulesTest {
         expect(post(API + "/wire-runs"), 403, SUPERVISE);
         expect(patch(API + "/activities/FOUNDATION_CONCRETE"), 403, WRITE);
         expect(put(API + "/targets/5/FOUNDATION_CONCRETE"), 403, WRITE, READ, DELETE);
+    }
+
+    /** Poner avance a mano es de quien aprueba los partes: no hay nadie detras que lo revise. Deshacerlo, igual, sin pedir borrar. */
+    @Test
+    void markingProgressByHandNeedsSuperviseTogetherWithWrite() throws Exception {
+        for (String route : new String[]{"/progress/markings", "/progress/markings/clear", "/progress/markings/1/undo", "/wire-runs/proposals"}) {
+            expect(post(API + route), 200, SUPERVISE, WRITE);
+            expect(post(API + route), 403, WRITE);
+            expect(post(API + route), 403, SUPERVISE);
+            expect(post(API + route), 403, READ, DELETE);
+        }
     }
 
     /** Lo que llega de otros servicios se lee, y nadie lo escribe por la API. */
@@ -194,14 +205,14 @@ class ApiAuthorizationRulesTest {
 
         @GetMapping({"/progress", "/progress/tracks", "/progress/teams", "/tracks/{id}/progress", "/daily-reports",
                 "/daily-reports/{id}/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/{id}/revisions",
-                "/targets", "/elements", "/teams", "/vehicles"})
+                "/targets", "/elements", "/teams", "/vehicles", "/progress/markings", "/progress/markings/status"})
         String read() {
             return "ok";
         }
 
         @PostMapping({"/daily-reports", "/daily-reports/{id}/entries", "/daily-reports/{id}/materials", "/daily-reports/{id}/materials/{line}/sync", "/daily-reports/{id}/submit",
                 "/daily-reports/{id}/approve", "/daily-reports/{id}/reject", "/wire-runs", "/elements", "/teams", "/vehicles",
-                "/undeclared"})
+                "/progress/markings", "/progress/markings/clear", "/progress/markings/{id}/undo", "/wire-runs/proposals", "/undeclared"})
         String create() {
             return "ok";
         }

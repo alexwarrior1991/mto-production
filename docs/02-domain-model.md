@@ -174,7 +174,8 @@ reservas: se apunta lo que se gastó.
 
 ## Avance
 
-No se guarda: se calcula (`ProgressQueryRepository`). Cuenta lo de partes **enviados y aprobados**.
+No se guarda: se calcula (`ProgressQueryRepository`). Cuenta lo de partes **enviados y aprobados**, y lo puesto a
+mano.
 
 - Por actividad: `total` es cuántos elementos activos de su tipo le aplican (o los metros de los cantones
   activos) y `done`, cuántos tienen su línea (o los metros registrados). `ratio = done / total`, de 0 a 1.
@@ -189,6 +190,37 @@ No se guarda: se calcula (`ProgressQueryRepository`). Cuenta lo de partes **envi
   actividad. Un elemento retirado en el origen solo sale si tiene algo registrado.
 - El rendimiento (`GET /progress/teams`) es lo que hizo cada equipo de cada actividad entre dos fechas: la
   cantidad, en cuántos días y con cuántas horas de persona.
+
+## Avance puesto a mano (`progress_marking`)
+
+Lo normal es que el avance entre por los partes. Lo que ya estaba hecho en una línea **antes de esta aplicación** se
+pone a mano, sin inventar partes (falsearían el rendimiento y pedirían un equipo y unas horas que nadie sabe):
+`POST /progress/markings`, con `production-supervise` **y** `production-write`, porque no hay un parte que alguien
+apruebe después.
+
+- **Es una línea de avance más** (`progress_entry`), que en vez de su parte lleva su marca: uno de los dos
+  (`chk_progress_entry_origin`). Por eso el índice único de siempre impide contar dos veces lo mismo, venga de
+  donde venga, y los metros de un cantón se suman todos juntos.
+- **Vale para todas las actividades activas**, y solo donde aplican (la misma regla de siempre). Se marca todo lo
+  que les falta en unas vías, o en el paquete entero sin ninguna; o solo sobre los elementos y los cantones que se
+  digan. Un poste vale también para lo que cuelga de él: sus ménsulas y sus seccionadores. Con algo elegido, cada
+  actividad necesita su selección (400 si no): una de tendido nunca marca la vía entera por descuido.
+- **Marcar solo rellena lo que falta.** Lo que está en un parte, aunque sea un borrador, no se toca, y la
+  respuesta dice cuánto es. Pedir lo mismo dos veces no marca nada la segunda ni deja una marca vacía.
+- **Un cantón se marca entero o entre dos KP** (`WireRunFill`), con su fila bloqueada: se rellenan los huecos que
+  dejan los tramos ya dichos, sin pasar de su longitud, y si con eso queda cubierto de punta a punta el último
+  trozo se lleva lo que falte (la longitud del hilo no siempre es la distancia entre sus KP). Si algo de lo ya
+  registrado no dice dónde, lo que falta tampoco lo dice.
+- **Desmarcar** (`/clear`) quita de unos elementos o cantones lo puesto a mano, y solo eso: lo de un parte se
+  cambia en su parte. Un cantón se desmarca entero. **Deshacer** (`/{id}/undo`) quita lo que quede de una marca y
+  la deja en la lista, con quién la puso y quién la quitó; una segunda vez es 409 `PRG-001`.
+- **Cuenta al momento** en el avance, el mapa y la tira (la celda es `DONE`, sin parte y con su `markingId`), y no
+  en el rendimiento: no lo hizo ningún equipo de estos. No gasta material.
+- **No publica hitos**: no es noticia. Llegar así al 100 % apunta el hito sin parte y sin publicarlo, para que el
+  siguiente parte que toque esa actividad no lo cuente como nuevo; al quitar lo marcado se olvida, y el parte que
+  lo complete después sí lo publica.
+- Quien marca o desmarca en un paquete toma su turno (un bloqueo consultivo de transacción). Un parte no: con él
+  decide el índice único, y los dos insertan en el mismo orden.
 
 ## Hitos
 

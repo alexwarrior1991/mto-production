@@ -53,6 +53,10 @@
 - **Equipos y partes con vehículos.** Un equipo trae sus vehículos (`vehicles`) y la flota llega por
   `mto.resources.vehicle.*` (`fleet_vehicle`, `V15`); un parte nace con los del equipo y se ajustan con
   `PUT /daily-reports/{id}/vehicles`, y sus eventos los cuentan. Las pantallas de las dos aplicaciones, por hacer.
+- **Avance puesto a mano** (`V17`). Lo que ya estaba hecho en una línea antes de la aplicación se marca sin parte
+  diario, al 100 % por actividad o elemento a elemento, y se puede deshacer (`/progress/markings`); los cantones de
+  una vía que no tiene ninguno se dan de alta de una vez desde su propuesta (`POST /wire-runs/proposals`). La
+  pantalla, «Marcar avance», en las dos aplicaciones.
 
 ## Siguiente
 

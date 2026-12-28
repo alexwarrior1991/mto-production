@@ -26,7 +26,8 @@ final class BusinessErrorCodeResolver {
             Map.entry("Activity target", "TGT"),
             Map.entry("Work element", "ELM"),
             Map.entry("Team", "PTM"),
-            Map.entry("Material usage", "PMU")
+            Map.entry("Material usage", "PMU"),
+            Map.entry("Progress marking", "PMK")
     );
 
     private BusinessErrorCodeResolver() {

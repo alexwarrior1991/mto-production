@@ -15,13 +15,15 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.hibernate.envers.Audited;
+import org.hibernate.envers.NotAudited;
 import org.hibernate.envers.RelationTargetAuditMode;
 
 import java.math.BigDecimal;
+import java.util.UUID;
 
 /**
- * Una linea de avance de un parte: una actividad hecha sobre un elemento (cantidad 1) o unos metros de una
- * actividad sobre un canton. Uno de los dos, nunca los dos.
+ * Una linea de avance: una actividad hecha sobre un elemento (cantidad 1) o unos metros de una actividad sobre un
+ * canton. Uno de los dos, nunca los dos. Es de un parte o, si se puso a mano, de una marca.
  *
  * <p>La actividad, el elemento y el canton se leen tal como son ahora ({@code NOT_AUDITED}): el elemento es
  * una foto de {@code mto-configuration} sin revisiones, y lo que cuenta la historia de la linea es que se
@@ -37,10 +39,19 @@ import java.math.BigDecimal;
 @Builder
 public class ProgressEntry extends VersionedEntity {
 
-    @NotNull
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "report_id", nullable = false, updatable = false)
+    /** El parte que la registro; nulo en una puesta a mano, que tiene su {@link #markingId}. Uno de los dos. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "report_id", updatable = false)
     private DailyReport report;
+
+    /**
+     * La marca a mano de la que es ({@code progress_marking}): avance de antes de la aplicacion, sin parte. Estas
+     * lineas solo las escribe y las quita {@code ProgressMarkingRepository}, con SQL nativo: Envers no las ve y su
+     * rastro es su marca.
+     */
+    @NotAudited
+    @Column(name = "marking_id", insertable = false, updatable = false)
+    private UUID markingId;
 
     @NotNull
     @Audited(targetAuditMode = RelationTargetAuditMode.NOT_AUDITED)

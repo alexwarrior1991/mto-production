@@ -27,9 +27,9 @@ public interface ProgressEntryRepository extends JpaRepository<ProgressEntry, UU
     @Query("select count(entry) from ProgressEntry entry where entry.report.id = :reportId")
     long countByReport(@Param("reportId") UUID reportId);
 
-    /** La linea que ya registro esa actividad sobre ese elemento, en cualquier parte: solo puede haber una. */
+    /** La linea que ya registro esa actividad sobre ese elemento, en cualquier parte o a mano: solo puede haber una. */
     @Query("""
-            select entry from ProgressEntry entry join fetch entry.report
+            select entry from ProgressEntry entry left join fetch entry.report
              where entry.activity.id = :activityId and entry.element.id = :elementId
             """)
     Optional<ProgressEntry> findByActivityAndElement(@Param("activityId") UUID activityId, @Param("elementId") UUID elementId);
@@ -38,7 +38,7 @@ public interface ProgressEntryRepository extends JpaRepository<ProgressEntry, UU
     @Query("select entry.element.id, entry.activity.id from ProgressEntry entry where entry.element.id in :elementIds")
     List<Object[]> findDoneActivitiesOfElements(@Param("elementIds") Collection<UUID> elementIds);
 
-    /** Los metros ya registrados de una actividad sobre un canton, en todos los partes. */
+    /** Los metros ya registrados de una actividad sobre un canton, en todos los partes y a mano. */
     @Query("""
             select coalesce(sum(entry.quantity), 0) from ProgressEntry entry
              where entry.activity.id = :activityId and entry.wireRun.id = :wireRunId

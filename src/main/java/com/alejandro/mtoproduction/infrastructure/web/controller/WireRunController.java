@@ -8,6 +8,8 @@ import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsResponse;
 import com.alejandro.mtoproduction.application.service.WireRunService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -87,6 +89,13 @@ public class WireRunController {
                                                          @RequestParam(required = false) String anchorageCode,
                                                          @RequestParam(required = false) WireSystem system) {
         return ResponseEntity.ok(wireRunService.propose(trackId, anchorageCode, system));
+    }
+
+    @Operation(summary = "Create the proposed wire runs of some tracks", description = "Only of tracks without a catenary wire run yet. The "
+            + "proposals with a warning are not created: they come back to be reviewed.")
+    @PostMapping("/proposals")
+    public ResponseEntity<WireRunsFromProposalsResponse> createFromProposals(@Valid @RequestBody WireRunsFromProposalsRequest request) {
+        return ResponseEntity.ok(wireRunService.createFromProposals(request));
     }
 
     @Operation(summary = "Delete wire run", description = "409 when progress has been recorded on it: disable it instead.")

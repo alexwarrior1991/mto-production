@@ -8,6 +8,8 @@ import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsResponse;
 import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
 import com.alejandro.mtoproduction.application.exception.ProgressRuleException;
@@ -31,6 +33,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -171,6 +174,32 @@ class WireRunServiceImpl implements WireRunService {
                             run.warning(), own);
                 })
                 .toList();
+    }
+
+    @Override
+    @Transactional
+    public WireRunsFromProposalsResponse createFromProposals(WireRunsFromProposalsRequest request) {
+        List<WireRunResponse> created = new ArrayList<>();
+        List<WireRunProposal> toReview = new ArrayList<>();
+        List<Long> skipped = new ArrayList<>();
+        for (Long trackId : request.trackIds().stream().distinct().toList()) {
+            boolean hasCatenary = repository.findByTrackIdOrderByStartKpAscIdAsc(trackId).stream()
+                    .anyMatch(run -> Boolean.TRUE.equals(run.getEnabled()) && run.getSystem().isCatenary());
+            List<WireRunProposal> proposals = hasCatenary ? List.of() : propose(trackId, null, request.system());
+            if (proposals.isEmpty()) {
+                skipped.add(trackId);
+                continue;
+            }
+            for (WireRunProposal proposal : proposals) {
+                if (proposal.warning() != null || proposal.exists() || repository.existsByTrackIdAndCodeIgnoreCase(trackId, proposal.code())) {
+                    toReview.add(proposal);
+                } else {
+                    created.add(create(new WireRunRequest(proposal.code(), trackId, proposal.startKp(), proposal.endKp(), proposal.lengthM(), null,
+                            proposal.system())));
+                }
+            }
+        }
+        return new WireRunsFromProposalsResponse(created, toReview, skipped);
     }
 
     @Override
