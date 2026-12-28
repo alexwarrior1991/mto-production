@@ -13,10 +13,11 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 | Equipos | `GET /teams` (la lista entera: `active`, `executionPackageId`), `GET /teams/{id}`; cada uno con sus `vehicles [{id, code, main}]` y, en cada persona, su `userId` |
 | Flota | `GET /vehicles` (la lista entera, por código: `active`): `{id, code, name, typeCode, typeName, mobility, active, available, operationalStatus}` |
 | Actividades | `GET /activities` (el catálogo entero, en su orden), `GET /activities/{code}`, `PATCH /activities/{code}` (nombre, orden, peso, activa), `GET /activities/{code}/revisions` |
-| Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=&system=` (cada propuesta dice su `system`; sin `anchorageCode`, `system` es `FLEXIBLE` o `TRAMWAY`, 400 si no), `GET /wire-runs/{id}/revisions` |
+| Cantones | `GET /wire-runs` (paginado: `search`, `trackId`, `enabled`), `GET /wire-runs/{id}`, `POST /wire-runs`, `PATCH /wire-runs/{id}`, `DELETE /wire-runs/{id}`, `GET /wire-runs/proposals?trackId=&anchorageCode=&system=` (cada propuesta dice su `system`; sin `anchorageCode`, `system` es `FLEXIBLE` o `TRAMWAY`, 400 si no), `POST /wire-runs/proposals` (`{"trackIds": [...], "system"}`: da de alta de una vez los propuestos de unas vías que no tienen ninguno de catenaria; los que traen `warning` vuelven en `toReview` sin crear), `GET /wire-runs/{id}/revisions` |
 
 | Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `PUT /daily-reports/{id}/vehicles`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
 | Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks?executionPackageId=&stationId=` (con `stationId`, solo las vías que pasan por esa estación, sea la primera de la vía o no), `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
+| Avance a mano | `GET /progress/markings/status?executionPackageId=&trackId=&trackId=`, `POST /progress/markings`, `POST /progress/markings/clear`, `GET /progress/markings?executionPackageId=` (paginado, lo más reciente primero), `POST /progress/markings/{id}/undo` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
 
 Un parte trae `vehicles [{vehicleId, code, name}]`, por código. `PUT /daily-reports/{id}/vehicles` con
@@ -81,6 +82,23 @@ lecturas, tenga la vía los postes que tenga.
 (`{"activityCode", "elementIds": [...]}`) o unos metros sobre un cantón (`{"activityCode", "wireRunId",
 "quantity"}`), y responde 201 con las líneas creadas; cada una puede traer un `warning`.
 
+`POST /progress/markings` **pone avance a mano**, sin parte, para lo que ya estaba hecho antes de la aplicación
+(`02-domain-model.md`, *Avance puesto a mano*):
+
+```json
+{"executionPackageId": 4, "trackIds": [7, 8], "activityCodes": ["FOUNDATION_CONCRETE", "POLE_ERECTION"], "notes": "…"}
+{"executionPackageId": 4, "trackIds": [7], "activityCodes": ["POLE_ERECTION"], "elementIds": ["…"]}
+{"executionPackageId": 4, "trackIds": [7], "activityCodes": ["MESSENGER_STRINGING"], "wireRunIds": ["…"], "fromKp": 68000, "toKp": 68640.5}
+```
+
+Sin `trackIds`, todo el paquete; sin nada elegido, todo lo que falte. Responde 200 con `{markingId, lines: [{activityCode,
+activityName, unit, changed, alreadyDone, draft}]}`: lo que se marcó, lo que ya contaba y lo que está en un borrador, que
+no se toca; `markingId` es nulo si no había nada que marcar. `POST /progress/markings/clear` lleva el mismo cuerpo, con
+`elementIds` o `wireRunIds` obligatorios y sin tramo, y quita solo lo puesto a mano. `GET /progress/markings/status` da por
+actividad `total`, `done`, `draft`, `manual` (de lo que cuenta, lo puesto a mano), `pending` (lo que marcaría el 100 %) y
+`ratio`, y las vías sin cantones (`tracksWithoutWireRuns`). En la tira de una vía, una celda puesta a mano es `DONE` sin
+parte y con su `markingId`, y los metros de un cantón dicen cuántos son a mano (`manual`).
+
 `POST /daily-reports/{id}/materials` apunta en un borrador el material gastado (`{"materialId", "warehouseId",
 "quantity", "notes"}`, con los ids de `mto-stock`) y responde 201 con la línea, que trae la copia del
 material (`materialCode`, `materialName`, `unitOfMeasure`) y su `stockStatus`: `PENDING` hasta que el parte
@@ -101,7 +119,7 @@ borra el borrador que la lleva.
 | cualquiera bajo la API | `GET`, `HEAD` | `production-read` |
 | `/daily-reports`, `/daily-reports/**` | `POST`, `PUT`, `PATCH` | `production-write` |
 | `/daily-reports/{id}/approve`, `/reject` | `POST` | `production-supervise` **y** `production-write` |
-| `/wire-runs/**`, `/activities/**`, `/targets/**` | `POST`, `PUT`, `PATCH` | `production-supervise` **y** `production-write` |
+| `/wire-runs/**`, `/activities/**`, `/targets/**`, `/progress/markings/**` | `POST`, `PUT`, `PATCH` | `production-supervise` **y** `production-write` |
 | `/daily-reports/{id}/entries/{entryId}`, `/daily-reports/{id}/materials/{lineId}` | `DELETE` | `production-write`: quitar una línea es corregir lo que se acaba de registrar |
 | cualquier otra bajo la API | `DELETE` | `production-delete` |
 | cualquier otra escritura | | denegada: un recurso nuevo declara su permiso o no existe |
@@ -120,13 +138,13 @@ Todos con la misma forma, la de `mto-resources` y `mto-maintenance`, que las dos
 | Código | Estado | Qué es |
 |---|---|---|
 | `RPT-001` | 409 | El estado del parte no admite el cambio, o ya hay uno de ese equipo, fecha y turno |
-| `PRG-001` | 409 | El elemento ya tiene hecha esa actividad, los metros pasan de la longitud del cantón, o la longitud de un cantón baja de lo ya registrado sobre él |
+| `PRG-001` | 409 | El elemento ya tiene hecha esa actividad (en un parte, que dice cuál, o puesta a mano), una marca ya estaba deshecha, los metros pasan de la longitud del cantón, o la longitud de un cantón baja de lo ya registrado sobre él |
 | `SCP-403` | 403 | El parte es de un equipo fuera del ámbito de quien escribe |
 | `CON-001` | 409 | Versión vieja: otra persona guardó antes |
 | `IDEM-001` | 409 | La misma `Idempotency-Key` ya se usó con otra petición. No se escribe nada |
 | `VAL-001` | 400 | Petición no válida |
 | `APP-503` | 503 | La base no dio una conexión a tiempo (10 s); transitorio, con `Retry-After` |
-| `<AGR>-404` | 404 | No existe: `RPT` (parte), `PRG` (línea), `WRN` (cantón), `WAC` (actividad), `TGT` (objetivo), `ELM` (elemento), `PTM` (equipo). Prefijos propios, que no repiten los de otros servicios (`ACT-404` es de `mto-notification`, `TEA-*` y `MAT-*` de `mto-maintenance`) |
+| `<AGR>-404` | 404 | No existe: `RPT` (parte), `PRG` (línea), `WRN` (cantón), `WAC` (actividad), `TGT` (objetivo), `ELM` (elemento), `PTM` (equipo), `PMK` (marca a mano). Prefijos propios, que no repiten los de otros servicios (`ACT-404` es de `mto-notification`, `TEA-*` y `MAT-*` de `mto-maintenance`) |
 | `WRN-409` | 409 | Ya hay un cantón con ese código en esa vía |
 
 ## Escrituras idempotentes

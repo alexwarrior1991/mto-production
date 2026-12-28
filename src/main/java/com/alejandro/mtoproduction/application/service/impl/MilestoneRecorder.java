@@ -26,6 +26,10 @@ import java.util.UUID;
  * {@code progress_milestone} se inserta con {@code on conflict do nothing}, y solo quien la inserta publica.
  * Un hito alcanzado no se retira si despues aparece mas que hacer (un perfil nuevo en la via): se conto lo
  * que habia.</p>
+ *
+ * <p>Lo puesto a mano ({@code ProgressMarkingServiceImpl}) tambien llega al 100 %, pero <strong>no se publica</strong>:
+ * ya estaba hecho antes de la aplicacion. Su hito se apunta sin parte, para que el siguiente parte que toque esa
+ * actividad no lo cuente como nuevo; y si se quita lo marcado, se olvida.</p>
  */
 @Component
 @RequiredArgsConstructor
@@ -77,6 +81,42 @@ class MilestoneRecorder {
                 events.publish(ProductionEvents.milestone(ProductionEvents.SCOPE_PACKAGE, null, packageId, activity, sums[0], report));
             }
         }
+    }
+
+    /** Apunta, sin publicarlos, los hitos a los que llegan esas actividades del paquete con lo que se acaba de poner a mano. */
+    void recordManual(long executionPackageId, Set<UUID> activityIds) {
+        if (activityIds.isEmpty()) {
+            return;
+        }
+        progressRepository.lockMilestones(executionPackageId);
+        Map<UUID, BigDecimal[]> ofPackage = new HashMap<>();
+        for (ProgressRow row : progressRepository.findProgress(executionPackageId, null)) {
+            if (!activityIds.contains(row.activityId())) {
+                continue;
+            }
+            if (row.trackId() != null && isComplete(row.total(), row.done())) {
+                progressRepository.recordMilestone(ProductionEvents.SCOPE_TRACK, row.trackId(), row.activityId(), null);
+            }
+            BigDecimal[] sums = ofPackage.computeIfAbsent(row.activityId(), ignored -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
+            sums[0] = sums[0].add(row.total());
+            sums[1] = sums[1].add(row.done());
+        }
+        ofPackage.forEach((activityId, sums) -> {
+            if (isComplete(sums[0], sums[1])) {
+                progressRepository.recordMilestone(ProductionEvents.SCOPE_PACKAGE, executionPackageId, activityId, null);
+            }
+        });
+    }
+
+    /** Olvida los hitos a los que se llego a mano y que, sin lo que se acaba de quitar, ya no estan completos. */
+    void forgetManual(long executionPackageId, Set<UUID> activityIds) {
+        if (activityIds.isEmpty()) {
+            return;
+        }
+        progressRepository.lockMilestones(executionPackageId);
+        progressRepository.forgetManualMilestones(executionPackageId, activityIds);
+        // Los que siguen al 100 % (lo quitado era de otra via) se vuelven a apuntar.
+        recordManual(executionPackageId, activityIds);
     }
 
     private static boolean isComplete(BigDecimal total, BigDecimal done) {

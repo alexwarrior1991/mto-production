@@ -24,6 +24,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V15__add_vehicles_to_teams_and_reports` | `production_team.vehicles` (`jsonb`, `[{id, code, main}]`; los equipos ya guardados, sin ninguno hasta su siguiente evento); `fleet_vehicle`, la foto mínima de la flota de `mto-resources`; y `daily_report_vehicle` con su gemela `_aud` y sus índices |
 | `V14__add_support_type_to_work_element` | `work_element.support_type_code`: el tipo de soporte del perfil tal como llega; lo usa la propuesta de cantones para no partir un tramo de rígida en un perfil que no dice el suyo |
 | `V16__create_idempotent_request` | `idempotent_request`: las claves de la cabecera `Idempotency-Key` de crear un parte, registrar avance y apuntar material, únicas por `(operation, created_by, idempotency_key)`, con la huella de lo que pedían y los ids de lo que crearon |
+| `V17__add_manual_progress_marking` | `progress_marking`, el avance puesto a mano; `progress_entry.report_id` admite nulo y `progress_entry.marking_id` dice de qué marca es, uno de los dos (`chk_progress_entry_origin`). `progress_entry_aud` no cambia: esas líneas las escribe SQL nativo, que Envers no ve |
 
 ## Tablas
 
@@ -37,10 +38,11 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `daily_report_person` | Quién trabajó y cuántas horas, copiado del equipo. Único `(report_id, person_id)` | La API | sí |
 | `daily_report_vehicle` | Con qué vehículos se trabajó: su id de `mto-resources`, su código y su nombre de ese día, copiados del equipo. Único `(report_id, vehicle_id)` | La API | sí |
 | `fleet_vehicle` | Un vehículo de `mto-resources`, con su mismo id: código, nombre, modelo, movilidad, activo, disponible y estado (texto, no enumerados de aquí) | El manejador de sus eventos, SQL nativo con su marca | no |
-| `progress_entry` | Una línea: actividad + elemento **o** cantón + cantidad. `CHECK` de que es uno de los dos | La API | sí |
+| `progress_entry` | Una línea: actividad + elemento **o** cantón + cantidad. `CHECK` de que es uno de los dos. De un parte **o** de una marca a mano, otro `CHECK` | La API; las puestas a mano, `ProgressMarkingRepository` con SQL nativo | sí, salvo las puestas a mano |
+| `progress_marking` | Una marca a mano: paquete, vías y actividades en las que marcó algo, cuánto, nota, quién y cuándo, y quién y cuándo la deshizo | `ProgressMarkingRepository`, SQL nativo | no: ella es el rastro |
 | `material_usage` | El material gastado en un parte: ids de `mto-stock` (material, almacén, proyecto) sin clave ajena, una copia del código, el nombre y la unidad, la cantidad (`numeric(19,6)`) y `stock_status` | La API y el resultado de cada salida | sí |
 | `activity_target` | Inicio y fin previstos de una actividad en un paquete. Único `(execution_package_id, activity_id)` | La API | sí |
-| `progress_milestone` | Un hito alcanzado. Su clave `(scope, scope_id, activity_id)` es lo que hace que se publique una vez | SQL nativo, `on conflict do nothing` | no |
+| `progress_milestone` | Un hito alcanzado. Su clave `(scope, scope_id, activity_id)` es lo que hace que se publique una vez. Sin `report_id`, se llegó con lo puesto a mano: no se publicó, y se olvida al quitarlo | SQL nativo, `on conflict do nothing` | no |
 
 Enumerados de PostgreSQL: `work_element_type`, `work_scope`, `work_applicability`, `daily_report_status`,
 `work_shift`, `material_sync_status`.

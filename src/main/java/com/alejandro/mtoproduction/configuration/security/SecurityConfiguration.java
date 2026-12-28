@@ -120,6 +120,8 @@ public class SecurityConfiguration {
                         authorize.requestMatchers(method,
                                 API + "/daily-reports/*/approve", API + "/daily-reports/*/reject",
                                 API + "/wire-runs", API + "/wire-runs/**",
+                                // Poner avance a mano, sin un parte que alguien apruebe: de quien aprueba.
+                                API + "/progress/markings", API + "/progress/markings/**",
                                 API + "/activities", API + "/activities/**",
                                 API + "/targets", API + "/targets/**").access(SUPERVISE_AND_WRITE);
                     }
