@@ -17,9 +17,9 @@ import java.util.UUID;
  *
  * <ul>
  *   <li>Sobre elementos: cuantos elementos activos del tipo de la actividad le aplican, y cuantos de ellos
- *       tienen su linea en un parte enviado o aprobado.</li>
+ *       tienen su linea en un parte enviado o aprobado, o puesta a mano.</li>
  *   <li>Sobre cantones: los metros de los cantones activos, y los metros registrados en partes enviados o
- *       aprobados.</li>
+ *       aprobados, o puestos a mano.</li>
  * </ul>
  *
  * <p>Es SQL a mano con {@link JdbcClient} y no JPQL: es una agregacion sobre cuatro tablas con un
@@ -29,14 +29,17 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ProgressQueryRepository {
 
-    /** Lo que cuenta: lo de un parte enviado o aprobado. */
-    private static final String COUNTED = "report.status in ('SUBMITTED', 'APPROVED')";
+    /**
+     * Lo que cuenta: lo de un parte enviado o aprobado, y lo puesto a mano, que no es de ningun parte
+     * ({@code progress_marking}). El parte se une con un {@code left join}.
+     */
+    static final String COUNTED = "(entry.report_id is null or report.status in ('SUBMITTED', 'APPROVED'))";
 
     /**
      * A que elementos aplica una actividad. WITH_TENSIONING lo dicen los codigos de anclaje del perfil, con la
      * misma regla que {@code WireRunPlanner.isCatenaryTermination}: uno que empiece por CP o FP, o un AnCW.
      */
-    private static final String APPLIES = """
+    static final String APPLIES = """
             (activity.applicability = 'ALL'
              or (activity.applicability = 'WITH_FOUNDATION' and element.has_foundation)
              or (activity.applicability = 'WITH_ANCHORAGE' and element.has_anchorage)
@@ -50,7 +53,7 @@ public class ProgressQueryRepository {
             select activity.id as activity_id, element.track_id, element.execution_package_id,
                    count(*)::numeric as total,
                    count(*) filter (where exists (
-                       select 1 from progress_entry entry join daily_report report on report.id = entry.report_id
+                       select 1 from progress_entry entry left join daily_report report on report.id = entry.report_id
                         where entry.activity_id = activity.id and entry.element_id = element.id and %1$s))::numeric as done
               from work_activity activity
               join work_element element on element.type::text = activity.scope::text and element.enabled and %2$s
@@ -62,7 +65,7 @@ public class ProgressQueryRepository {
             select activity.id, run.track_id, package.execution_package_id,
                    sum(run.length_m) as total,
                    coalesce(sum((select sum(entry.quantity) from progress_entry entry
-                                   join daily_report report on report.id = entry.report_id
+                                   left join daily_report report on report.id = entry.report_id
                                   where entry.activity_id = activity.id and entry.wire_run_id = run.id and %1$s)), 0) as done
               from work_activity activity
               join wire_run run on run.enabled and run.system::text = any(string_to_array(activity.wire_systems, ','))
@@ -79,9 +82,13 @@ public class ProgressQueryRepository {
     public record ProgressRow(UUID activityId, Long trackId, Long executionPackageId, BigDecimal total, BigDecimal done) {
     }
 
-    /** Lo registrado sobre un elemento o un canton: en que parte, cuando y si ya cuenta. */
+    /**
+     * Lo registrado sobre un elemento o un canton: en que parte, cuando y si ya cuenta. Lo puesto a mano no tiene
+     * parte (ni codigo, ni fecha, ni estado) y dice su {@code markingId}; siempre cuenta.
+     */
     public record RecordedRow(UUID entryId, UUID activityId, UUID elementId, UUID wireRunId, BigDecimal quantity, UUID reportId,
-                              String reportCode, LocalDate reportDate, String reportStatus, BigDecimal fromKp, BigDecimal toKp) {
+                              String reportCode, LocalDate reportDate, String reportStatus, BigDecimal fromKp, BigDecimal toKp,
+                              UUID markingId) {
     }
 
     /** Lo que hizo un equipo de una actividad entre dos fechas. */
@@ -100,30 +107,32 @@ public class ProgressQueryRepository {
                 .list();
     }
 
-    /** Todo lo registrado sobre los elementos y los cantones de una via, tambien lo que esta en un borrador. */
+    /** Todo lo registrado sobre los elementos y los cantones de una via, tambien lo que esta en un borrador y lo puesto a mano. */
     public List<RecordedRow> findRecordedOnTrack(Long trackId) {
         return jdbc.sql("""
                         select entry.id, entry.activity_id, entry.element_id, entry.wire_run_id, entry.quantity, entry.from_kp, entry.to_kp,
-                               report.id as report_id, report.code, report.report_date, report.status::text as status
+                               entry.marking_id, report.id as report_id, report.code, report.report_date, report.status::text as status
                           from progress_entry entry
-                          join daily_report report on report.id = entry.report_id
+                          left join daily_report report on report.id = entry.report_id
                           left join work_element element on element.id = entry.element_id
                           left join wire_run run on run.id = entry.wire_run_id
                          where element.track_id = :trackId or run.track_id = :trackId
-                         order by report.report_date, report.code, entry.id
+                         order by report.report_date nulls first, report.code, entry.id
                         """)
                 .param("trackId", trackId)
                 .query((row, index) -> new RecordedRow(row.getObject("id", UUID.class), row.getObject("activity_id", UUID.class),
                         row.getObject("element_id", UUID.class), row.getObject("wire_run_id", UUID.class), row.getBigDecimal("quantity"),
                         row.getObject("report_id", UUID.class), row.getString("code"), row.getObject("report_date", LocalDate.class),
-                        row.getString("status"), row.getBigDecimal("from_kp"), row.getBigDecimal("to_kp")))
+                        row.getString("status"), row.getBigDecimal("from_kp"), row.getBigDecimal("to_kp"),
+                        row.getObject("marking_id", UUID.class)))
                 .list();
     }
 
     /**
      * Lo que hizo cada equipo de cada actividad en los partes enviados o aprobados entre dos fechas, incluidas:
      * la cantidad, en cuantos dias y con cuantas horas de persona. Las horas de un parte se reparten a partes
-     * iguales entre sus lineas: un parte de una sola actividad le da todas sus horas.
+     * iguales entre sus lineas: un parte de una sola actividad le da todas sus horas. Lo puesto a mano no es de
+     * ningun equipo y no sale aqui.
      */
     public List<TeamRow> findTeamPerformance(Long executionPackageId, LocalDate from, LocalDate to) {
         return jdbc.sql("""
@@ -178,12 +187,6 @@ public class ProgressQueryRepository {
     }
 
     /**
-     * Apunta un hito, una vez: {@code insert ... on conflict do nothing}, y su recuento de filas es la
-     * respuesta. Dos partes que cierran a la vez la misma actividad en la misma via apuntan uno solo.
-     *
-     * @return {@code true} si este es quien lo apunto, y por tanto quien lo publica
-     */
-    /**
      * El turno de quien mira si un paquete ha llegado a un hito, hasta el final de su transaccion. Sin el, dos
      * partes enviados a la vez que completan entre los dos una actividad se ven uno a otro en borrador, ninguno
      * cuenta el 100 % y el hito no se publica nunca.
@@ -194,6 +197,13 @@ public class ProgressQueryRepository {
                 .query((row, index) -> 0).list();
     }
 
+    /**
+     * Apunta un hito, una vez: {@code insert ... on conflict do nothing}, y su recuento de filas es la
+     * respuesta. Dos partes que cierran a la vez la misma actividad en la misma via apuntan uno solo.
+     *
+     * @param reportId el parte que llego a el; nulo si se llego con lo puesto a mano, que no se publica
+     * @return {@code true} si este es quien lo apunto, y por tanto quien lo publica
+     */
     public boolean recordMilestone(String scope, long scopeId, UUID activityId, UUID reportId) {
         return jdbc.sql("""
                         insert into progress_milestone (scope, scope_id, activity_id, report_id)
@@ -205,6 +215,31 @@ public class ProgressQueryRepository {
                 .param("activityId", activityId)
                 .param("reportId", reportId)
                 .update() == 1;
+    }
+
+    /**
+     * Olvida los hitos a los que se llego con lo puesto a mano, de esas actividades, en el paquete y en sus vias:
+     * se acaba de quitar algo de ello, y si ya no estan al 100 % el parte que vuelva a completarlos lo dira. Los de
+     * un parte no se tocan: ya se publicaron.
+     */
+    public void forgetManualMilestones(long executionPackageId, Collection<UUID> activityIds) {
+        jdbc.sql("""
+                        delete from progress_milestone milestone
+                         where milestone.report_id is null
+                           and milestone.activity_id = any(cast(:activityIds as uuid[]))
+                           and ((milestone.scope = 'PACKAGE' and milestone.scope_id = :executionPackageId)
+                             or (milestone.scope = 'TRACK' and milestone.scope_id in (
+                                   select element.track_id from work_element element
+                                    where element.execution_package_id = :executionPackageId and element.track_id is not null)))
+                        """)
+                .param("activityIds", arrayOf(activityIds))
+                .param("executionPackageId", executionPackageId)
+                .update();
+    }
+
+    /** Una lista como literal de array de PostgreSQL ({@code {a,b}}): asi una lista vacia tambien es SQL valido. */
+    static String arrayOf(Collection<?> values) {
+        return values.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",", "{", "}"));
     }
 
     private static Long longOrNull(Object value) {

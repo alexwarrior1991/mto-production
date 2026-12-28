@@ -65,6 +65,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDate;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -350,7 +351,7 @@ class DailyReportServiceImpl implements DailyReportService {
     public void deleteEntry(UUID id, UUID entryId) {
         DailyReport report = editable(id);
         ProgressEntry entry = entryRepository.findById(entryId)
-                .filter(candidate -> candidate.getReport().getId().equals(id))
+                .filter(candidate -> candidate.getReport() != null && candidate.getReport().getId().equals(id))
                 .orElseThrow(() -> new NotFoundException("Progress entry", entryId));
         entryRepository.delete(entry);
         entryRepository.flush();
@@ -444,15 +445,18 @@ class DailyReportServiceImpl implements DailyReportService {
                 .toList();
 
         // Se inserta en orden de id, no en el de la peticion: dos partes que registran los mismos elementos a la vez
-        // en distinto orden se esperarian uno a otro en el indice unico (un interbloqueo, 500 en vez de 409).
+        // en distinto orden se esperarian uno a otro en el indice unico (un interbloqueo, 500 en vez de 409). En el
+        // orden de su texto, que es el de PostgreSQL y no el de UUID.compareTo (con signo): lo marcado a mano se
+        // inserta en ese (ProgressMarkingRepository).
         Map<UUID, ProgressEntryResponse> recordedById = new HashMap<>();
-        for (UUID elementId : request.elementIds().stream().sorted().toList()) {
+        for (UUID elementId : request.elementIds().stream().sorted(Comparator.comparing(UUID::toString)).toList()) {
             WorkElement element = Optional.ofNullable(elements.get(elementId))
                     .orElseThrow(() -> new NotFoundException("Work element", elementId));
             requireRecordable(report, activity, element);
             entryRepository.findByActivityAndElement(activity.getId(), elementId).ifPresent(existing -> {
-                throw new ProgressRuleException("%s already has '%s' recorded, in daily report %s".formatted(element.getCode(),
-                        activity.getName(), existing.getReport().getCode()));
+                throw new ProgressRuleException("%s already has '%s' recorded, %s".formatted(element.getCode(), activity.getName(),
+                        existing.getReport() == null ? "marked as done by hand, without a daily report"
+                                : "in daily report " + existing.getReport().getCode()));
             });
             ProgressEntry entry = entryRepository.save(ProgressEntry.builder()
                     .report(report)

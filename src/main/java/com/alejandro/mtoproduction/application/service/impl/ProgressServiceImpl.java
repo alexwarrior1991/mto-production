@@ -210,12 +210,12 @@ class ProgressServiceImpl implements ProgressService {
                 }
                 RecordedRow row = onElements.get(activity.getId() + ":" + element.getId());
                 if (row == null) {
-                    ofElement.put(activity.getCode(), new TrackProgressResponse.Cell(TrackProgressResponse.CellState.PENDING, null, null, null));
+                    ofElement.put(activity.getCode(), new TrackProgressResponse.Cell(TrackProgressResponse.CellState.PENDING, null, null, null, null));
                 } else {
                     anything = true;
                     ofElement.put(activity.getCode(), new TrackProgressResponse.Cell(
                             ReportRules.DRAFT.equals(row.reportStatus()) ? TrackProgressResponse.CellState.DRAFT : TrackProgressResponse.CellState.DONE,
-                            row.reportId(), row.reportCode(), row.reportDate()));
+                            row.reportId(), row.reportCode(), row.reportDate(), row.markingId()));
                 }
             }
             // Lo retirado en el origen solo se ensena si se llego a registrar algo sobre el.
@@ -236,16 +236,20 @@ class ProgressServiceImpl implements ProgressService {
                 }
                 BigDecimal done = BigDecimal.ZERO;
                 BigDecimal draft = BigDecimal.ZERO;
+                BigDecimal manual = BigDecimal.ZERO;
                 for (RecordedRow row : recorded) {
                     if (run.getId().equals(row.wireRunId()) && activity.getId().equals(row.activityId())) {
                         if (ReportRules.DRAFT.equals(row.reportStatus())) {
                             draft = draft.add(row.quantity());
                         } else {
                             done = done.add(row.quantity());
+                            if (row.markingId() != null) {
+                                manual = manual.add(row.quantity());
+                            }
                         }
                     }
                 }
-                metres.put(codes.get(activity.getId()), new TrackProgressResponse.Metres(done, draft));
+                metres.put(codes.get(activity.getId()), new TrackProgressResponse.Metres(done, draft, manual));
             }
             runs.add(new TrackProgressResponse.WireRun(run.getId(), run.getCode(), run.getStartKp(), run.getEndKp(), run.getLengthM(),
                     Boolean.TRUE.equals(run.getEnabled()), metres, run.getSystem()));

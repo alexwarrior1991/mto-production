@@ -7,6 +7,8 @@ public final class ProductionApiPaths {
 
     /** El avance: por actividad, por via y por equipo. Solo lectura. */
     public static final String PROGRESS = BASE + "/progress";
+    /** El avance puesto a mano, sin parte diario. */
+    public static final String MARKINGS = PROGRESS + "/markings";
     /** {@code /tracks/{trackId}/progress}: la matriz elemento por actividad de una via. */
     public static final String TRACKS = BASE + "/tracks";
     public static final String DAILY_REPORTS = BASE + "/daily-reports";

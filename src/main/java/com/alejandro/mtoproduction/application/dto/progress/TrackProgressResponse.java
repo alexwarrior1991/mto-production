@@ -30,15 +30,18 @@ public record TrackProgressResponse(
 
     /** Como esta una actividad sobre un elemento. */
     public enum CellState {
-        /** En un parte enviado o aprobado: cuenta. */
+        /** En un parte enviado o aprobado, o puesta a mano: cuenta. */
         DONE,
         /** En un parte en borrador: registrada, todavia no cuenta. */
         DRAFT,
         PENDING
     }
 
-    /** Lo que hay registrado en una celda; {@code PENDING} sin parte. */
-    public record Cell(CellState state, UUID reportId, String reportCode, LocalDate reportDate) {
+    /**
+     * Lo que hay registrado en una celda; {@code PENDING} sin parte. Una puesta a mano es {@code DONE} sin parte y
+     * con su {@code markingId}: es la que se puede desmarcar.
+     */
+    public record Cell(CellState state, UUID reportId, String reportCode, LocalDate reportDate, UUID markingId) {
     }
 
     /**
@@ -54,6 +57,7 @@ public record TrackProgressResponse(
                           Map<String, Metres> metres, WireSystem system) {
     }
 
-    public record Metres(BigDecimal done, BigDecimal draft) {
+    /** {@code manual}: de lo que cuenta ({@code done}), cuanto se puso a mano. */
+    public record Metres(BigDecimal done, BigDecimal draft, BigDecimal manual) {
     }
 }

@@ -130,8 +130,15 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
 - **Toda escritura sobre un parte empieza por su fila bloqueada** (`DailyReportRepository.findByIdForUpdate`),
   y dentro del ámbito de quien escribe (`ProductionScope`, 403 `SCP-403`). Solo un borrador se edita; tocar
   sus personas o sus líneas sube su versión.
-- **Lo que cuenta en el avance es lo de un parte enviado o aprobado.** Un borrador ocupa (el elemento ya
-  no se puede registrar en otro parte) pero no cuenta; rechazar un parte lo devuelve a borrador.
+- **Lo que cuenta en el avance es lo de un parte enviado o aprobado, y lo puesto a mano.** Un borrador ocupa (el
+  elemento ya no se puede registrar en otro parte) pero no cuenta; rechazar un parte lo devuelve a borrador.
+- **Lo puesto a mano es una línea de avance sin parte** (`progress_marking`, `V17`; `ProgressMarkingServiceImpl`), para
+  lo que ya estaba hecho antes de la aplicación: `progress_entry` es de un parte **o** de una marca
+  (`chk_progress_entry_origin`), así que toda consulta sobre ella une el parte con `left join` y una línea sin parte
+  cuenta (`ProgressQueryRepository.COUNTED`). `ProgressMarkingRepository`, con SQL nativo, es la única puerta a esas
+  líneas: marcar solo rellena lo que falta y desmarcar solo quita lo puesto a mano. No es de ningún equipo (no sale en
+  Rendimientos), no gasta material y no publica hitos (`MilestoneRecorder.recordManual` los apunta sin parte, y
+  `forgetManual` los olvida). Qué trozos faltan de un cantón lo dice `WireRunFill`. Pide supervisar **y** escribir.
 - **El orden de las actividades avisa, no bloquea**: la línea se guarda y su respuesta trae `warning`.
 - **Un hito se publica una vez, y no se pierde**: quien envía un parte toma primero el turno de su paquete
   (`ProgressQueryRepository.lockMilestones`, un bloqueo consultivo de transacción), para que dos envíos a la vez

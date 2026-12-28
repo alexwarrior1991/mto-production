@@ -3,6 +3,10 @@ package com.alejandro.mtoproduction.application.service.impl;
 import com.alejandro.mtoproduction.application.dto.activity.ActivityResponse;
 import com.alejandro.mtoproduction.application.dto.activity.ActivityUpdateRequest;
 import com.alejandro.mtoproduction.application.dto.common.MergePatch;
+import com.alejandro.mtoproduction.application.dto.marking.MarkingRequest;
+import com.alejandro.mtoproduction.application.dto.marking.MarkingResponse;
+import com.alejandro.mtoproduction.application.dto.marking.MarkingResultResponse;
+import com.alejandro.mtoproduction.application.dto.marking.MarkingStatusResponse;
 import com.alejandro.mtoproduction.application.dto.messaging.DomainEvent;
 import com.alejandro.mtoproduction.application.dto.messaging.IncomingEvent;
 import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventContext;
@@ -37,6 +41,7 @@ import com.alejandro.mtoproduction.infrastructure.persistence.entity.MaterialSyn
 import com.alejandro.mtoproduction.application.exception.ReportRuleException;
 import com.alejandro.mtoproduction.application.exception.ScopeDeniedException;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
+import com.alejandro.mtoproduction.application.service.ProgressMarkingService;
 import com.alejandro.mtoproduction.application.service.ProgressService;
 import com.alejandro.mtoproduction.application.service.TargetService;
 import com.alejandro.mtoproduction.configuration.security.SecurityRoles;
@@ -51,6 +56,8 @@ import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsResponse;
 import com.alejandro.mtoproduction.application.exception.DuplicateCodeException;
 import com.alejandro.mtoproduction.application.exception.IdempotencyKeyConflictException;
 import com.alejandro.mtoproduction.application.exception.NotFoundException;
@@ -176,6 +183,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     private DailyReportService reports;
     @Autowired
     private ProgressService progress;
+    @Autowired
+    private ProgressMarkingService markings;
     @Autowired
     private TargetService targets;
     @Autowired
@@ -1841,6 +1850,329 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     }
 
     // ------------------------------------------------------------------------------------------------
+
+    // ------------------------------------------------------------------------------------------------
+    // El avance puesto a mano, sin parte
+    // ------------------------------------------------------------------------------------------------
+
+    /**
+     * Lo que ya estaba hecho en una linea se pone a mano de una vez: rellena solo lo que falta (lo de un parte, aunque
+     * sea un borrador, no se toca), cuenta al momento, no es de ningun equipo, y pedirlo dos veces no hace nada.
+     */
+    @Test
+    void markingAnActivityByHandFillsOnlyWhatIsMissingAndCountsAtOnce() {
+        long ep = randomId();
+        long track = randomId();
+        long other = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> poles = profilesWithFoundation(track, ep, 4);
+        profilesWithFoundation(other, ep, 2);
+        UUID sent = reports.create(new DailyReportRequest(LocalDate.now().minusDays(1), WorkShift.DAY, team, ep, null, null)).id();
+        add(sent, "SETTING_OUT", poles.get(0));
+        reports.submit(sent);
+        UUID draft = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(draft, "SETTING_OUT", poles.get(1));
+
+        MarkingStatusResponse before = markings.status(ep, List.of(track));
+        assertEquals("4 1 1 0 2", figures(before, "SETTING_OUT"), "total, done, draft, by hand, missing");
+        assertEquals(List.of(track), before.tracksWithoutWireRuns());
+        assertEquals("6 1 1 0 4", figures(markings.status(ep, null), "SETTING_OUT"), "Without tracks, the whole package");
+        assertTrue(before.activities().stream().noneMatch(activity -> activity.code().equals("PORTAL")), "Nothing to do of it");
+
+        actAsSupervisor();
+        MarkingResultResponse result;
+        try {
+            result = markings.mark(marking(ep, List.of(track), "SETTING_OUT", " foundation_concrete ").notes("Hecho antes de la aplicacion").build());
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        assertEquals(List.of("SETTING_OUT 2 1 1", "FOUNDATION_CONCRETE 4 0 0"), lines(result), "changed, already done, in a draft");
+        assertEquals("4 3 1 2 0", figures(markings.status(ep, List.of(track)), "SETTING_OUT"));
+        assertEquals("6 3 1 2 2", figures(markings.status(ep, List.of()), "SETTING_OUT"), "The other track is as it was");
+
+        // Cuenta en el panel, en la via y en su tira y su mapa; la celda dice que es de una marca y no de un parte.
+        assertEquals(0, new BigDecimal("3").compareTo(activity(progress.summary(ep), "SETTING_OUT").done()));
+        TrackProgressResponse.Cell byHand = cell(track, poles.get(2), "SETTING_OUT");
+        assertEquals(TrackProgressResponse.CellState.DONE, byHand.state());
+        assertEquals(result.markingId(), byHand.markingId());
+        assertNull(byHand.reportId());
+        assertNull(cell(track, poles.get(0), "SETTING_OUT").markingId(), "That one is of its report");
+        assertEquals(TrackProgressResponse.CellState.DRAFT, cell(track, poles.get(1), "SETTING_OUT").state());
+        assertEquals(TrackMapLayout.State.IN_PROGRESS, progress.map(track).poles().get(2).parts().get(WorkStage.FOUNDATION).state());
+        // Y no en el rendimiento: no lo hizo ningun equipo de estos.
+        assertEquals(List.of("SETTING_OUT"), progress.byTeam(ep, null, null).stream().map(TeamPerformanceResponse::activityCode).toList());
+
+        MarkingResultResponse again = markings.mark(marking(ep, List.of(track), "SETTING_OUT", "FOUNDATION_CONCRETE").build());
+        assertNull(again.markingId(), "There was nothing left to mark");
+        assertEquals(List.of("SETTING_OUT 0 3 1", "FOUNDATION_CONCRETE 0 4 0"), lines(again));
+
+        List<MarkingResponse> list = markings.findAll(ep, PageRequest.of(0, 10)).content();
+        assertEquals(1, list.size(), "And it left no empty marking");
+        MarkingResponse marked = list.getFirst();
+        assertEquals(List.of(track), marked.trackIds());
+        assertEquals(List.of("SETTING_OUT", "FOUNDATION_CONCRETE"), marked.activities().stream().map(MarkingResponse.Activity::code).toList());
+        assertEquals(6, marked.elements());
+        assertEquals(6, marked.remainingElements());
+        assertEquals("Hecho antes de la aplicacion", marked.notes());
+        assertEquals("produccion.responsable", marked.markedBy());
+
+        // Un parte no lo vuelve a registrar, y se dice por que.
+        ProgressRuleException refused = assertThrows(ProgressRuleException.class, () -> add(draft, "SETTING_OUT", poles.get(2)));
+        assertTrue(refused.getMessage().contains("by hand"), refused.getMessage());
+
+        // Deshacer quita sus lineas y deja la marca, con quien la deshizo.
+        MarkingResponse undone = markings.undo(marked.id());
+        assertEquals(0, undone.remainingElements());
+        assertEquals(6, undone.elements());
+        assertNotNull(undone.undoneAt());
+        assertEquals("4 1 1 0 2", figures(markings.status(ep, List.of(track)), "SETTING_OUT"), "What is in the reports is still there");
+        assertThrows(ProgressRuleException.class, () -> markings.undo(marked.id()), "Only once");
+        assertThrows(NotFoundException.class, () -> markings.undo(UUID.randomUUID()));
+        assertEquals(1, add(draft, "SETTING_OUT", poles.get(2)).size(), "Free again");
+    }
+
+    /** Uno a uno: un poste vale para sus mensulas y su seccionador, y lo suelto se marca y se desmarca suelto. */
+    @Test
+    void aSingleElementIsMarkedAndClearedAndAPoleStandsForWhatHangsFromIt() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        long first = randomId();
+        long second = randomId();
+        long[] arms = {randomId(), randomId(), randomId()};
+        long switchId = randomId();
+        handle(CONFIGURATION, profile(first, "P-1", track, ep, "50", 1, Map.of("cantilevers", List.of(Map.of("id", arms[0]), Map.of("id", arms[1])))), null);
+        handle(CONFIGURATION, profile(second, "P-2", track, ep, "100", 2, Map.of("cantilevers", List.of(Map.of("id", arms[2])))), null);
+        Map<String, Object> disconnector = new HashMap<>();
+        disconnector.put("id", switchId);
+        disconnector.put("name", "S-1");
+        disconnector.put("profile", Map.of("id", first, "profileId", "P-1", "kp", new BigDecimal("50"), "trackId", track));
+        handle(CONFIGURATION, event("disconnector", switchId, "updated", disconnector), null);
+        UUID pole = element(WorkElementType.PROFILE, first).getId();
+        UUID otherPole = element(WorkElementType.PROFILE, second).getId();
+        UUID arm = element(WorkElementType.CANTILEVER, arms[0]).getId();
+        UUID otherArm = element(WorkElementType.CANTILEVER, arms[2]).getId();
+        String equipment = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.DISCONNECTOR)
+                .map(ActivityResponse::code).findFirst().orElseThrow();
+
+        // El poste: su izado, el montaje de sus dos mensulas y su seccionador. Del otro poste, nada.
+        MarkingResultResponse result = markings.mark(marking(ep, List.of(track), "POLE_ERECTION", "CANTILEVER_ASSEMBLY", equipment)
+                .elements(pole).build());
+        assertEquals(Map.of("POLE_ERECTION", "1", "CANTILEVER_ASSEMBLY", "2", equipment, "1"), result.lines().stream()
+                .collect(Collectors.toMap(MarkingResultResponse.Line::activityCode, line -> line.changed().toPlainString())));
+        assertEquals(TrackProgressResponse.CellState.PENDING, cell(track, otherPole, "POLE_ERECTION").state());
+
+        // Una mensula suelta, con una sola actividad; y donde no aplica no marca nada.
+        assertEquals(List.of("CANTILEVER_ADJUSTMENT 1 0 0"), lines(markings.mark(marking(ep, List.of(track), "CANTILEVER_ADJUSTMENT").elements(otherArm).build())));
+        assertNull(markings.mark(marking(ep, List.of(track), "FOUNDATION_CONCRETE").elements(pole).build()).markingId(), "It has no foundation");
+
+        // Se desmarca suelta: solo esa actividad de esa mensula, y la marca dice cuanto le queda.
+        assertEquals(List.of("CANTILEVER_ASSEMBLY 1 0 0"), lines(markings.clear(marking(ep, List.of(track), "CANTILEVER_ASSEMBLY").elements(arm).build())));
+        assertEquals(TrackProgressResponse.CellState.PENDING, cell(track, arm, "CANTILEVER_ASSEMBLY").state());
+        assertEquals("3 1 0 1 2", figures(markings.status(ep, List.of(track)), "CANTILEVER_ASSEMBLY"));
+        MarkingResponse marked = markings.findAll(ep, PageRequest.of(0, 10)).content().stream()
+                .filter(candidate -> candidate.id().equals(result.markingId())).findFirst().orElseThrow();
+        assertEquals(4, marked.elements());
+        assertEquals(3, marked.remainingElements());
+
+        // Lo de un parte no se desmarca: se cambia en su parte.
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(report, "POLE_ERECTION", otherPole);
+        reports.submit(report);
+        assertEquals(List.of("POLE_ERECTION 0 1 0"), lines(markings.clear(marking(ep, List.of(track), "POLE_ERECTION").elements(otherPole).build())));
+        assertEquals(TrackProgressResponse.CellState.DONE, cell(track, otherPole, "POLE_ERECTION").state());
+
+        // Con algo elegido, cada actividad dice sobre que: ninguna marca la via entera por descuido.
+        assertThrows(ValidationException.class, () -> markings.mark(marking(ep, List.of(track), "POLE_ERECTION", "MESSENGER_STRINGING").elements(pole).build()));
+        assertThrows(ValidationException.class, () -> markings.mark(marking(ep, List.of(track), "POLE_ERECTION").stretch("0", "100").build()));
+        assertThrows(ValidationException.class, () -> markings.clear(marking(ep, List.of(track), "POLE_ERECTION").build()), "Clearing says what");
+        assertThrows(ValidationException.class, () -> markings.mark(marking(randomId(), List.of(), "POLE_ERECTION").elements(pole).build()), "Of another package");
+        assertThrows(NotFoundException.class, () -> markings.mark(marking(ep, List.of(), "POLE_ERECTION").elements(UUID.randomUUID()).build()));
+        assertThrows(NotFoundException.class, () -> markings.mark(marking(ep, List.of(), "NOPE").build()));
+    }
+
+    /** El tendido: un canton entero o entre dos KP, sin pasar nunca de su longitud y respetando lo de un borrador. */
+    @Test
+    void aWireRunIsMarkedWholeOrBetweenTwoKpWithoutPassingItsLength() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        profilesWithFoundation(track, ep, 4);
+        // Mide 180 m de hilo entre dos KP que distan 150.
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("50"), new BigDecimal("200"), new BigDecimal("180"), null));
+        WireRunResponse feeder = wireRuns.create(new WireRunRequest("F-01", track, new BigDecimal("50"), new BigDecimal("200"), null, null, WireSystem.FEEDER));
+        UUID draft = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        reports.addEntries(draft, new ProgressEntriesRequest("DROPPERS", null, run.id(), new BigDecimal("60"), null, new BigDecimal("50"), new BigDecimal("100")));
+        assertTrue(markings.status(ep, List.of(track)).tracksWithoutWireRuns().isEmpty());
+
+        // Por mitades llega justo a su longitud, y con su sitio: el mapa pinta el vano que toca.
+        MarkingResultResponse half = markings.mark(marking(ep, List.of(track), "MESSENGER_STRINGING").runs(run.id()).stretch("125", "0").build());
+        assertEquals(List.of("MESSENGER_STRINGING 90 0 0"), lines(half));
+        assertEquals("180 90 0 90 90", figures(markings.status(ep, List.of(track)), "MESSENGER_STRINGING"));
+        assertEquals(List.of("MESSENGER_STRINGING 90 90 0"), lines(markings.mark(marking(ep, List.of(track), "MESSENGER_STRINGING").stretch("100", "900").build())),
+                "Without saying which wire runs, all of the track's between those kp; what was done is not done twice");
+        assertEquals(0, BigDecimal.ONE.compareTo(progress.map(track).wireRuns().stream().filter(wire -> wire.id().equals(run.id())).findFirst()
+                .orElseThrow().activities().stream().filter(wire -> wire.code().equals("MESSENGER_STRINGING")).findFirst().orElseThrow().ratio()));
+
+        // Todo el tendido de la via: cada tramo, con las actividades de su sistema; de las pendolas, lo que deja el borrador.
+        List<String> wiring = activities.findAll().stream().filter(activity -> activity.scope() == WorkScope.WIRE_RUN).map(ActivityResponse::code).toList();
+        MarkingResultResponse all = markings.mark(marking(ep, List.of(track), wiring.toArray(String[]::new)).build());
+        Map<String, String> changed = all.lines().stream().collect(Collectors.toMap(MarkingResultResponse.Line::activityCode,
+                line -> line.changed().stripTrailingZeros().toPlainString()));
+        assertEquals("0", changed.get("MESSENGER_STRINGING"));
+        assertEquals("120", changed.get("DROPPERS"));
+        assertEquals("180", changed.get("CONTACT_WIRE_STRINGING"));
+        assertEquals("150", changed.get("FEEDER_CABLE"), "Only on the feeder");
+        assertEquals("0", changed.get("RETURN_CABLE"), "There is none on this track");
+        assertEquals("180 120 60 120 0", figures(markings.status(ep, List.of(track)), "DROPPERS"));
+        TrackProgressResponse.Metres droppers = progress.track(track).wireRuns().stream().filter(wire -> wire.id().equals(run.id())).findFirst()
+                .orElseThrow().metres().get("DROPPERS");
+        assertEquals("120 60 120", droppers.done().stripTrailingZeros().toPlainString() + " " + droppers.draft().stripTrailingZeros().toPlainString()
+                + " " + droppers.manual().stripTrailingZeros().toPlainString());
+        reports.submit(draft);
+        assertEquals("180 180 0 120 0", figures(markings.status(ep, List.of(track)), "DROPPERS"), "The report completes it");
+        assertThrows(ProgressRuleException.class, () -> wireRuns.delete(run.id()), "It has progress on it");
+
+        // Desmarcar un canton quita lo puesto a mano, entero, y deja lo del parte.
+        assertEquals(List.of("DROPPERS 120 60 0"), lines(markings.clear(marking(ep, List.of(track), "DROPPERS").runs(run.id()).build())));
+        assertThrows(ValidationException.class, () -> markings.clear(marking(ep, List.of(track), "DROPPERS").runs(run.id()).stretch("50", "100").build()));
+        assertThrows(ValidationException.class, () -> markings.mark(marking(ep, List.of(), "MESSENGER_STRINGING").runs(wireRuns.create(
+                new WireRunRequest("C-01", randomId(), BigDecimal.ZERO, BigDecimal.TEN, null, null)).id()).build()), "Of another package");
+        assertThrows(ValidationException.class, () -> markings.mark(new MarkingRequest(ep, List.of(track), List.of("DROPPERS"), null, List.of(feeder.id()),
+                BigDecimal.TEN, null, null)), "One kp alone");
+    }
+
+    /** Marcar obra antigua no es un hito: no se publica, y el parte que despues toque esa actividad tampoco lo cuenta como nuevo. */
+    @Test
+    void whatIsMarkedByHandIsNeverAMilestoneUnlessAReportCompletesItAfterItIsUndone() {
+        long ep = randomId();
+        long track = randomId();
+        long other = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> poles = profilesWithFoundation(track, ep, 2);
+        List<UUID> others = profilesWithFoundation(other, ep, 1);
+
+        UUID byHand = markings.mark(marking(ep, List.of(), "SETTING_OUT").build()).markingId();
+        assertTrue(milestonesOf(ep).isEmpty(), "It was already done before");
+        // Una mitad a mano y la otra en un parte: la completa el parte, y eso si es noticia.
+        markings.mark(marking(ep, List.of(track), "POLE_ERECTION").elements(poles.get(0)).build());
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+        add(report, "POLE_ERECTION", poles.get(1));
+        reports.submit(report);
+        assertEquals(List.of("track-" + track + "-POLE_ERECTION"), milestonesOf(ep).stream().map(DomainEvent::entityId).toList());
+
+        // Deshecha la marca, se olvida: el parte que lo complete lo dice.
+        markings.undo(byHand);
+        UUID night = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.NIGHT, team, ep, null, null)).id();
+        reports.addEntries(night, new ProgressEntriesRequest("SETTING_OUT", List.of(poles.get(0), poles.get(1), others.getFirst()), null, null, null));
+        reports.submit(night);
+        assertEquals(List.of("TRACK", "TRACK", "PACKAGE"), milestonesOf(ep).stream().skip(1).map(event -> event.values().get("scope").toString()).toList());
+    }
+
+    /** Marcar una via al 100 % mientras un parte registra lo mismo: ni falla ninguno por un interbloqueo ni se cuenta dos veces. */
+    @Test
+    void aReportAndAMarkingOfTheSameAtOnceNeverCountItTwice() throws Exception {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> poles = profilesWithFoundation(track, ep, 40);
+        UUID report = reports.create(new DailyReportRequest(LocalDate.now(), WorkShift.DAY, team, ep, null, null)).id();
+
+        List<Throwable> failures = runAtOnce(
+                () -> reports.addEntries(report, new ProgressEntriesRequest("SETTING_OUT", poles, null, null, null)),
+                () -> markings.mark(marking(ep, List.of(track), "SETTING_OUT").build()));
+
+        // Si la marca llego antes, el parte recibe su 409 (por la regla o por el indice unico); nunca otra cosa.
+        assertTrue(failures.stream().allMatch(failure -> failure instanceof ProgressRuleException
+                || failure instanceof org.springframework.dao.DataIntegrityViolationException), failures.toString());
+        MarkingStatusResponse.Activity after = markings.status(ep, List.of(track)).activities().stream()
+                .filter(activity -> activity.code().equals("SETTING_OUT")).findFirst().orElseThrow();
+        assertEquals(0, new BigDecimal("40").compareTo(after.done().add(after.draft())), "All of them, once each");
+        assertEquals(0, BigDecimal.ZERO.compareTo(after.pending()));
+    }
+
+    /** Los cantones de unas vias que no tienen ninguno, de una vez; el que trae un aviso vuelve para revisarlo. */
+    @Test
+    void theProposedWireRunsOfTracksWithoutAnyAreCreatedAtOnce() {
+        long track = randomId();
+        long tooLong = randomId();
+        long bare = randomId();
+        Map<String, Object> anchored = Map.of("anchorages", List.of(Map.of("id", 1, "code", "CP+AnMC")));
+        for (long each : new long[]{track, tooLong}) {
+            handle(CONFIGURATION, profile(randomId(), "A-1", each, 9L, "1000", 1, anchored), null);
+            handle(CONFIGURATION, profile(randomId(), "A-2", each, 9L, each == track ? "2200" : "3200", 2, anchored), null);
+        }
+        handle(CONFIGURATION, profile(randomId(), "P-1", bare, 9L, "1000", 1, Map.of()), null);
+
+        WireRunsFromProposalsResponse result = wireRuns.createFromProposals(new WireRunsFromProposalsRequest(List.of(track, tooLong, bare, track), null));
+
+        assertEquals(List.of(track + " C-01 FLEXIBLE"), result.created().stream().map(run -> run.trackId() + " " + run.code() + " " + run.system()).toList());
+        assertEquals(List.of(tooLong), result.toReview().stream().map(WireRunProposal::trackId).toList());
+        assertNotNull(result.toReview().getFirst().warning());
+        assertEquals(List.of(bare), result.skipped(), "Nothing comes out of it");
+        assertEquals(List.of(track), wireRuns.createFromProposals(new WireRunsFromProposalsRequest(List.of(track), null)).skipped(), "It already has its own");
+        assertEquals(1, wireRuns.search(null, track, null, PageRequest.of(0, 10)).content().size());
+    }
+
+    private static MarkingBuilder marking(long executionPackageId, List<Long> trackIds, String... activityCodes) {
+        return new MarkingBuilder(executionPackageId, trackIds, List.of(activityCodes));
+    }
+
+    /** Una marca, dicha por partes: tiene ocho campos y cada caso usa dos o tres. */
+    private static final class MarkingBuilder {
+        private final long executionPackageId;
+        private final List<Long> trackIds;
+        private final List<String> activityCodes;
+        private List<UUID> elementIds;
+        private List<UUID> wireRunIds;
+        private BigDecimal fromKp;
+        private BigDecimal toKp;
+        private String notes;
+
+        private MarkingBuilder(long executionPackageId, List<Long> trackIds, List<String> activityCodes) {
+            this.executionPackageId = executionPackageId;
+            this.trackIds = trackIds;
+            this.activityCodes = activityCodes;
+        }
+
+        MarkingBuilder elements(UUID... ids) {
+            elementIds = List.of(ids);
+            return this;
+        }
+
+        MarkingBuilder runs(UUID... ids) {
+            wireRunIds = List.of(ids);
+            return this;
+        }
+
+        MarkingBuilder stretch(String from, String to) {
+            fromKp = new BigDecimal(from);
+            toKp = new BigDecimal(to);
+            return this;
+        }
+
+        MarkingBuilder notes(String text) {
+            notes = text;
+            return this;
+        }
+
+        MarkingRequest build() {
+            return new MarkingRequest(executionPackageId, trackIds, activityCodes, elementIds, wireRunIds, fromKp, toKp, notes);
+        }
+    }
+
+    /** {@code total done draft manual pending} de una actividad. */
+    private static String figures(MarkingStatusResponse status, String code) {
+        MarkingStatusResponse.Activity activity = status.activities().stream().filter(candidate -> candidate.code().equals(code)).findFirst().orElseThrow();
+        return java.util.stream.Stream.of(activity.total(), activity.done(), activity.draft(), activity.manual(), activity.pending())
+                .map(value -> value.signum() == 0 ? "0" : value.stripTrailingZeros().toPlainString()).collect(Collectors.joining(" "));
+    }
+
+    /** {@code CODIGO marcado hecho borrador} de cada actividad. */
+    private static List<String> lines(MarkingResultResponse result) {
+        return result.lines().stream().map(line -> line.activityCode() + " " + java.util.stream.Stream.of(line.changed(), line.alreadyDone(), line.draft())
+                .map(value -> value.signum() == 0 ? "0" : value.stripTrailingZeros().toPlainString()).collect(Collectors.joining(" "))).toList();
+    }
 
     private void handle(String source, IncomingEvent event, Long sequenceNumber) {
         IncomingEventHandler handler = handlers.stream()

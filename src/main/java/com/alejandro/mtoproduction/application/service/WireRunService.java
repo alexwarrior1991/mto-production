@@ -8,6 +8,8 @@ import com.alejandro.mtoproduction.application.dto.wirerun.WireRunProposal;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunRequest;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunResponse;
 import com.alejandro.mtoproduction.application.dto.wirerun.WireRunUpdateRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsRequest;
+import com.alejandro.mtoproduction.application.dto.wirerun.WireRunsFromProposalsResponse;
 import org.springframework.data.domain.Pageable;
 
 import java.util.List;
@@ -34,6 +36,12 @@ public interface WireRunService {
      *                      sin codigo de anclaje, flexible (por defecto) o tranviaria; con el, cualquiera
      */
     List<WireRunProposal> propose(Long trackId, String anchorageCode, WireSystem system);
+
+    /**
+     * Da de alta los cantones propuestos de unas vias que aun no tienen ninguno de catenaria. Los que traen un aviso no:
+     * se devuelven para revisarlos.
+     */
+    WireRunsFromProposalsResponse createFromProposals(WireRunsFromProposalsRequest request);
 
     default List<WireRunProposal> propose(Long trackId, String anchorageCode) {
         return propose(trackId, anchorageCode, null);
