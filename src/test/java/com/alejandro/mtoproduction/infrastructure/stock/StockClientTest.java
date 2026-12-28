@@ -4,6 +4,7 @@ import com.alejandro.mtoproduction.application.exception.StockNotCalledException
 import com.alejandro.mtoproduction.application.exception.StockRejectedException;
 import com.alejandro.mtoproduction.application.exception.StockUnavailableException;
 import com.alejandro.mtoproduction.application.service.StockClient.StockMaterial;
+import com.alejandro.mtoproduction.application.service.StockClient.StockOrigin;
 import com.alejandro.mtoproduction.configuration.security.KeycloakHttpProperties;
 import com.alejandro.mtoproduction.configuration.stock.StockClientConfiguration;
 import com.alejandro.mtoproduction.configuration.stock.StockProperties;
@@ -145,9 +146,32 @@ class StockClientTest {
                         JsonCompareMode.STRICT))
                 .andRespond(withStatus(HttpStatus.CREATED));
 
-        client.output(MATERIAL, WAREHOUSE, PROJECT, new BigDecimal("12.5"), "PR-000042", "Macizo 1", "mto-production:material-usage:l1");
-        client.output(MATERIAL, WAREHOUSE, null, BigDecimal.ONE, null, null, null);
+        client.output(MATERIAL, WAREHOUSE, PROJECT, new BigDecimal("12.5"), "PR-000042", "Macizo 1", null, "mto-production:material-usage:l1");
+        client.output(MATERIAL, WAREHOUSE, null, BigDecimal.ONE, null, null, null, null);
         server.verify();
+    }
+
+    /**
+     * El origen de una salida es su parte: {@code {type, id, code}} con el tipo PRODUCTION_REPORT. Lo demas del
+     * cuerpo (la referencia, que sigue siendo el codigo, las notas) y la clave salen como sin el; sin origen, la
+     * clave no viaja.
+     */
+    @Test
+    void anOutputSaysTheDailyReportItComesFromWithItsThreeKeysAndTheRestOfTheBodyAsBefore() {
+        UUID report = UUID.randomUUID();
+        server.expect(requestTo(STOCK + "/api/v1/inventory/movements/outputs")).andExpect(method(HttpMethod.POST))
+                .andExpect(header("Idempotency-Key", "mto-production:material-usage:l1"))
+                .andExpect(content().json("{\"materialId\":\"" + MATERIAL + "\",\"warehouseId\":\"" + WAREHOUSE + "\",\"projectId\":\"" + PROJECT
+                        + "\",\"quantity\":12.5,\"externalReference\":\"PR-000042\",\"notes\":\"Macizo 1\",\"origin\":{\"type\":\"PRODUCTION_REPORT\","
+                        + "\"id\":\"" + report + "\",\"code\":\"PR-000042\"}}", JsonCompareMode.STRICT))
+                .andRespond(withStatus(HttpStatus.CREATED));
+
+        client.output(MATERIAL, WAREHOUSE, PROJECT, new BigDecimal("12.5"), "PR-000042", "Macizo 1", StockOrigin.ofReport(report, "PR-000042"),
+                "mto-production:material-usage:l1");
+        server.verify();
+
+        assertThrows(IllegalArgumentException.class, () -> new StockOrigin(null, "PR-000042"), "Never half an origin: mto-stock answers 400");
+        assertThrows(IllegalArgumentException.class, () -> new StockOrigin(report, " "));
     }
 
     /** Sin existencias es un rechazo, con el codigo y el motivo de stock; un 5xx o la cuenta de servicio rechazada, una caida. */
@@ -160,13 +184,13 @@ class StockClientTest {
         server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.FORBIDDEN));
 
         StockRejectedException rejected = assertThrows(StockRejectedException.class,
-                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         assertEquals("STK-001", rejected.getStockErrorCode());
         assertEquals(409, rejected.getStatus());
         assertEquals("Not enough stock: available 2, requested 10", rejected.getMessage());
-        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         StockUnavailableException account = assertThrows(StockUnavailableException.class,
-                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         assertTrue(account.getMessage().contains("403"), account.getMessage());
         server.verify();
     }
@@ -182,11 +206,11 @@ class StockClientTest {
         server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.CREATED));
 
         for (int times = 0; times < 3; times++) {
-            assertThrows(StockRejectedException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+            assertThrows(StockRejectedException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         }
 
         assertEquals(CircuitBreaker.State.CLOSED, circuit());
-        client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k");
+        client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k");
         server.verify();
     }
 
@@ -197,14 +221,14 @@ class StockClientTest {
         server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
         server.expect(requestTo(outputs)).andRespond(withStatus(HttpStatus.FORBIDDEN));
 
-        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         // 403 habla de la cuenta de servicio, no de la salida: es una caida y cuenta.
-        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+        assertThrows(StockUnavailableException.class, () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         assertEquals(CircuitBreaker.State.OPEN, circuit());
 
         // Tercera llamada: el servidor simulado no espera nada mas, asi que si llegara fallaria el test.
         StockUnavailableException fastFailure = assertThrows(StockUnavailableException.class,
-                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                () -> client.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
         // Y lo dice: lo pedido seguro que no viajo, asi que la linea no queda en duda.
         assertInstanceOf(StockNotCalledException.class, fastFailure, fastFailure.getMessage());
         server.verify();
@@ -365,7 +389,7 @@ class StockClientTest {
             RestClientStockClient noToken = wiredClient(base, base + "/realms/disabled/token", withoutToken);
             for (int times = 0; times < 2; times++) {
                 StockNotCalledException notCalled = assertThrows(StockNotCalledException.class,
-                        () -> noToken.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                        () -> noToken.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
                 assertInstanceOf(OAuth2AuthorizationException.class, notCalled.getCause());
             }
             assertEquals(CircuitBreaker.State.OPEN, withoutToken.find("stock").orElseThrow().getState(), "No token is an outage for the circuit");
@@ -373,14 +397,14 @@ class StockClientTest {
             CircuitBreakerRegistry withoutConnection = CircuitBreakerRegistry.ofDefaults();
             RestClientStockClient refused = wiredClient("http://127.0.0.1:" + closedPort, token, withoutConnection);
             for (int times = 0; times < 2; times++) {
-                assertThrows(StockNotCalledException.class, () -> refused.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                assertThrows(StockNotCalledException.class, () -> refused.output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
             }
             assertEquals(CircuitBreaker.State.OPEN, withoutConnection.find("stock").orElseThrow().getState(),
                     "A refused connection is an outage for the circuit");
 
             // Un 503 llego a mto-stock: pudo viajar, asi que no es "no se llamo".
             StockUnavailableException answered = assertThrows(StockUnavailableException.class,
-                    () -> wiredClient(base, token).output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, "k"));
+                    () -> wiredClient(base, token).output(MATERIAL, WAREHOUSE, null, BigDecimal.TEN, null, null, null, "k"));
             assertFalse(answered instanceof StockNotCalledException, answered.getMessage());
         } finally {
             server.stop(0);

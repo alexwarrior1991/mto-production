@@ -130,6 +130,14 @@ reservas: se apunta lo que se gastó.
   petición con la misma clave (409 `IDEM-001` del almacén, con el material quizá ya fuera). `mto-stock` crea
   ese proyecto al recibir el paquete; mientras no lo tenga, la línea espera `PENDING`, con su motivo: seguro
   que no salió, y se puede quitar. El proyecto se busca una vez por pasada, no una por línea.
+- **La salida dice de qué parte viene.** Además de la referencia externa (el código, como siempre), el cuerpo
+  lleva `origin: {type: "PRODUCTION_REPORT", id, code}`, con el id y el código del parte: con el id, Almacén
+  enlaza el movimiento a la ficha del parte (`/produccion/partes/{id}`). Va en toda salida, también la que se
+  repite al sincronizar o en la vuelta de reintento. En `mto-stock` el origen es lo único del cuerpo que no
+  cuenta en la huella de la clave de idempotencia: repetir con él una salida que quedó en duda antes de que
+  este servicio lo mandara devuelve lo ya hecho (sin origen: lo anterior no se inventa), no un 409 `IDEM-001`.
+  Un `mto-stock` anterior ignora la clave, pero se despliega antes. La clave, la referencia y las notas no
+  cambian.
 - **Una línea queda en duda antes de que su salida viaje.** Justo antes de pedirla, con su parte bloqueado,
   la línea se marca `FAILED` con su proyecto, y la respuesta del almacén sustituye la marca. Así una salida
   que pudo viajar nunca se queda sin su línea, pase lo que pase entre medias: el plazo, el parte devuelto a

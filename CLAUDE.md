@@ -148,7 +148,12 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   material de un parte sale del almacén al enviarlo, después de confirmar el envío (`DailyReportController`
   → `MaterialUsageService.syncReport`): cada paso es su transacción corta y entre ellas va la llamada. La
   salida es idempotente por su línea (`mto-production:material-usage:<id>`) y su cuerpo no cambia entre
-  intentos (sin hora; el proyecto, guardado en la línea, y sin él no se pide: la línea espera `PENDING`). Un
+  intentos (sin hora; el proyecto, guardado en la línea, y sin él no se pide: la línea espera `PENDING`). Toda
+  salida lleva además su origen, `origin {type: PRODUCTION_REPORT, id, code}` (`StockClient.StockOrigin`, el id
+  y el código del parte, los dos o ninguno), con el que Almacén enlaza el movimiento al parte; la referencia
+  externa sigue siendo el código, y en `mto-stock` el origen no cuenta en la huella de la clave, así que no se
+  añade nada más al cuerpo sin mirarlo: cualquier otra clave nueva convertiría el reintento de una salida en
+  duda en un 409 `IDEM-001`. Un
   almacén que no contesta (`FAILED`) o dice que no (`REJECTED`) nunca falla el parte, y la pasada del envío para
   en la primera línea sin respuesta; lo que ya salió (`SYNCED`) no se vuelve a pedir, y ni eso ni lo que se
   quedó sin respuesta se quita (`MaterialUsageServiceImpl.requireRemovable`, que también guarda el borrado del
@@ -211,7 +216,7 @@ ejemplos de los productores pasan por el manejador real hasta la fila; lo que so
 con dos hilos a la vez, `runAtOnce`; quien escribe se fija con `actAs(usuario, roles)`),
 `MessagingContractExamplesTest` (un JSON por evento publicado), `DomainModelTest`,
 `JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`), `StockClientTest` (el contrato con
-`mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, un rechazo con su código y una caída; el
+`mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, el origen de una salida con sus tres claves, un rechazo con su código y una caída; el
 circuito, que un rechazo no abre; y el cliente como lo arma su configuración contra un servidor local: un
 Keycloak que acepta la petición de token y no contesta, y un almacén que contesta a cuentagotas; en
 `BusinessLayerTest` el almacén es un `FakeStockClient` `@Primary`, apagado salvo en sus casos, entre ellos el

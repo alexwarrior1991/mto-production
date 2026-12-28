@@ -33,7 +33,7 @@ class NoOpStockClient implements StockClient {
 
     @Override
     public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                       String idempotencyKey) {
+                       StockOrigin origin, String idempotencyKey) {
         throw new IllegalStateException("mto-stock is disabled: there is no output to make");
     }
 }

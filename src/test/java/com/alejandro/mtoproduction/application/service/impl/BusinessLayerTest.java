@@ -2306,7 +2306,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             assertEquals(MaterialSyncStatus.SYNCED, synced.stockStatus());
             assertNotNull(synced.syncedAt());
             assertEquals(List.of(new FakeStockClient.Output(material, warehouse, project, new BigDecimal("12.500000"), report.code(), "Macizo 1",
-                    "mto-production:material-usage:" + line.id())), stock.outputs);
+                    new StockClient.StockOrigin(report.id(), report.code()), "mto-production:material-usage:" + line.id())), stock.outputs,
+                    "The output says the report it comes from, its id and its code, and its reference and notes as before");
 
             materials.syncReport(report.id());
             assertEquals(MaterialSyncStatus.SYNCED, materials.sync(report.id(), line.id()).stockStatus());
@@ -2365,6 +2366,9 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             assertNull(synced.stockErrorCode());
             assertEquals("mto-production:material-usage:" + line.id(), stock.outputs.getFirst().idempotencyKey());
             assertEquals(project, stock.outputs.getFirst().projectId());
+            assertEquals(new StockClient.StockOrigin(report.id(), report.code()), stock.outputs.getFirst().origin(),
+                    "An output asked for afterwards carries the origin of its report too");
+            assertEquals(report.code(), stock.outputs.getFirst().externalReference());
 
             actAsSupervisor();
             reports.reject(report.id(), "Faltan los macizos");
@@ -2557,6 +2561,8 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
             assertEquals(1, confirmed.size());
             assertEquals("mto-production:material-usage:" + doubtful.id(), confirmed.getFirst().idempotencyKey());
             assertEquals(project, confirmed.getFirst().projectId());
+            assertEquals(new StockClient.StockOrigin(returned.id(), returned.code()), confirmed.getFirst().origin(),
+                    "The retry repeats the output with the origin of its report");
             assertEquals(MaterialSyncStatus.PENDING, lines.get(untouched.id()).stockStatus());
             assertEquals(0, stock.attemptsOf(untouched.materialId()), "Nothing new of a draft leaves the warehouse");
         } finally {
@@ -3003,7 +3009,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
      */
     static final class FakeStockClient implements StockClient {
         record Output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                      String idempotencyKey) {
+                      StockClient.StockOrigin origin, String idempotencyKey) {
         }
 
         final List<Output> outputs = Collections.synchronizedList(new ArrayList<>());
@@ -3066,7 +3072,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
         @Override
         public void output(UUID materialId, UUID warehouseId, UUID projectId, BigDecimal quantity, String externalReference, String notes,
-                           String idempotencyKey) {
+                           StockClient.StockOrigin origin, String idempotencyKey) {
             if (notCalled.contains(materialId)) {
                 throw new com.alejandro.mtoproduction.application.exception.StockNotCalledException("mto-stock was not called: its circuit is open", null);
             }
@@ -3092,7 +3098,7 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
                 next = null;
                 throw failure;
             }
-            outputs.add(new Output(materialId, warehouseId, projectId, quantity, externalReference, notes, idempotencyKey));
+            outputs.add(new Output(materialId, warehouseId, projectId, quantity, externalReference, notes, origin, idempotencyKey));
         }
     }
 
