@@ -44,6 +44,6 @@ tiene que tener la suya (400 si no): así una de tendido nunca marca la vía ent
 - [x] 3. `mto-production`: `ProgressMarkingRepository`, `ProgressMarkingService`, los hitos callados, los cantones
       desde su propuesta, `ProgressMarkingController`, la seguridad y sus tests
 - [x] 4. `mto-production`: documentación (`docs/02`, `03`, `04`, `05`, `07`, `CLAUDE.md`)
-- [ ] 5. `mto-frontend`: `api/production/markings.js`, `MarkProgressPage` y sus tests; la tira y el mapa con lo
+- [x] 5. `mto-frontend`: `api/production/markings.js`, `MarkProgressPage` y sus tests; la tira y el mapa con lo
       puesto a mano; `CLAUDE.md`
-- [ ] 6. `mto-backoffice`: `MarkingClient`, `MarkProgressView` y sus tests, a la par; `CLAUDE.md`
+- [x] 6. `mto-backoffice`: `ProgressMarkingClient`, `MarkProgressView` y sus tests, a la par; `CLAUDE.md`
