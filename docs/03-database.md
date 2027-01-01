@@ -25,6 +25,7 @@ nueva, y una que cambia una tabla auditada cambia su gemela `_aud` en la misma m
 | `V14__add_support_type_to_work_element` | `work_element.support_type_code`: el tipo de soporte del perfil tal como llega; lo usa la propuesta de cantones para no partir un tramo de rígida en un perfil que no dice el suyo |
 | `V16__create_idempotent_request` | `idempotent_request`: las claves de la cabecera `Idempotency-Key` de crear un parte, registrar avance y apuntar material, únicas por `(operation, created_by, idempotency_key)`, con la huella de lo que pedían y los ids de lo que crearon |
 | `V17__add_manual_progress_marking` | `progress_marking`, el avance puesto a mano; `progress_entry.report_id` admite nulo y `progress_entry.marking_id` dice de qué marca es, uno de los dos (`chk_progress_entry_origin`). `progress_entry_aud` no cambia: esas líneas las escribe SQL nativo, que Envers no ve |
+| `V18__create_infrastructure_name` | `infrastructure_name`: los nombres de los paquetes y las vías de `mto-configuration`, para el panel y sus informes. Los de lo que ya existe llegan al republicarlos |
 
 ## Tablas
 
@@ -59,6 +60,7 @@ Lo que decide la base sobre el avance:
 Índices de `work_element`: `(track_id, type, order_in_track, kp, id)` para la tira de una vía,
 `(execution_package_id, type) where enabled` para el avance por paquete y `(parent_source_id)` para lo que
 un perfil propaga.
+| `infrastructure_name` | El nombre de un paquete o de una vía. Única `(kind, source_id)`: el paquete 5 y la vía 5 existen a la vez. Un borrado no la toca | Los manejadores de `execution-package` y `track`, SQL nativo con la marca de secuencia | no |
 | `idempotent_request` | Una fila por escritura con `Idempotency-Key`: la operación, de quién es la clave, la huella de lo pedido y los ids de lo creado. Se olvida a los 30 días (`app.idempotency.retention`) | `IdempotentRequests`, SQL nativo con `on conflict do nothing`, dentro de la transacción de la escritura | No |
 
 

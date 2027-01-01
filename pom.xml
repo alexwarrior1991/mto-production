@@ -33,6 +33,8 @@
         <lombok-mapstruct-binding.version>0.2.0</lombok-mapstruct-binding.version>
         <springdoc-openapi.version>3.1.0</springdoc-openapi.version>
         <testcontainers.version>1.21.4</testcontainers.version>
+        <poi.version>5.4.1</poi.version>
+        <openpdf.version>2.4.0</openpdf.version>
     </properties>
     <dependencies>
         <dependency>
@@ -102,6 +104,25 @@
 
 
 
+
+        <!-- El panel en .xlsx, con graficas de Excel. La version, la de mto-configuration y mto-maintenance. -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-ooxml</artifactId>
+            <version>${poi.version}</version>
+        </dependency>
+
+        <!-- Y en PDF (LGPL 2.1 / MPL 2.0). La 2.4.0 y no la 3.x, que obliga a llevar brotli4j con sus librerias nativas. -->
+        <dependency>
+            <groupId>com.github.librepdf</groupId>
+            <artifactId>openpdf</artifactId>
+            <version>${openpdf.version}</version>
+        </dependency>
 
         <dependency>
             <groupId>org.postgresql</groupId>

@@ -69,7 +69,7 @@ class ApiAuthorizationRulesTest {
 
     @Test
     void readingNeedsProductionReadAndNothingElseImpliesIt() throws Exception {
-        for (String path : new String[]{"/progress", "/progress/tracks", "/progress/teams", "/tracks/52/progress", "/daily-reports",
+        for (String path : new String[]{"/progress", "/progress/tracks", "/progress/teams", "/progress/dashboard", "/tracks/52/progress", "/daily-reports",
                 "/daily-reports/1/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/EARTHING/revisions", "/targets",
                 "/elements", "/teams", "/vehicles", "/progress/markings", "/progress/markings/status"}) {
             expect(get(API + path), 200, READ);
@@ -203,7 +203,7 @@ class ApiAuthorizationRulesTest {
                     new java.sql.SQLTransientConnectionException("HikariPool-1 - Connection is not available, request timed out after 10000ms"));
         }
 
-        @GetMapping({"/progress", "/progress/tracks", "/progress/teams", "/tracks/{id}/progress", "/daily-reports",
+        @GetMapping({"/progress", "/progress/tracks", "/progress/teams", "/progress/dashboard", "/tracks/{id}/progress", "/daily-reports",
                 "/daily-reports/{id}/revisions", "/wire-runs", "/wire-runs/proposals", "/activities", "/activities/{id}/revisions",
                 "/targets", "/elements", "/teams", "/vehicles", "/progress/markings", "/progress/markings/status"})
         String read() {

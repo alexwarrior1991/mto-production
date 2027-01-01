@@ -294,6 +294,11 @@ app:
       max-batches-per-run: 20
       fixed-delay: 1h
 
+  # Los informes (el panel en .xlsx y en PDF): la zona en la que se dice cuando se genero cada uno, la misma que en
+  # mto-maintenance. El JSON sigue en UTC. Una zona mal escrita no deja arrancar.
+  reports:
+    time-zone: ${APP_REPORT_TIME_ZONE:Asia/Jerusalem}
+
   # Las claves de idempotencia de las escrituras de un parte (la cabecera Idempotency-Key). Una clave solo
   # hace falta mientras su peticion pueda volver a llegar: un dispositivo sin cobertura que reintenta al
   # recuperarla. Pasado el plazo, un reintento es una peticion nueva.

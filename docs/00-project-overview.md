@@ -49,8 +49,8 @@ El orden es orientativo: registrar una actividad sin su anterior avisa, no bloqu
 
 ## Qué no hace
 
-Certificaciones económicas y partidas con precio, programa de obra con dependencias (Gantt), exportación
-a Excel o PDF y fotos del parte quedan fuera a propósito.
+Certificaciones económicas y partidas con precio, programa de obra con dependencias (Gantt) y fotos
+del parte quedan fuera a propósito.
 
 ## Hermanos
 

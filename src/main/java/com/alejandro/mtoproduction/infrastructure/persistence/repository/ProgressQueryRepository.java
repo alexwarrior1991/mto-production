@@ -76,10 +76,46 @@ public class ProgressQueryRepository {
              group by activity.id, run.track_id, package.execution_package_id
             """.formatted(COUNTED, APPLIES);
 
+    /** Lo que cuenta de {@link #PROGRESS}, con el dia de cada cosa: las mismas tablas y las mismas condiciones. */
+    private static final String DONE = """
+            select activity.id as activity_id, element.track_id, element.execution_package_id, report.report_date,
+                   count(*)::numeric as quantity
+              from progress_entry entry
+              join work_activity activity on activity.id = entry.activity_id and activity.active and activity.scope <> 'WIRE_RUN'
+              join work_element element on element.id = entry.element_id and element.type::text = activity.scope::text
+                                       and element.enabled and %2$s
+              left join daily_report report on report.id = entry.report_id
+             where %1$s
+               and (cast(:executionPackageId as bigint) is null or element.execution_package_id = cast(:executionPackageId as bigint))
+               and (cast(:trackId as bigint) is null or element.track_id = cast(:trackId as bigint))
+             group by activity.id, element.track_id, element.execution_package_id, report.report_date
+            union all
+            select activity.id, run.track_id, package.execution_package_id, report.report_date, sum(entry.quantity)
+              from progress_entry entry
+              join work_activity activity on activity.id = entry.activity_id and activity.active and activity.scope = 'WIRE_RUN'
+              join wire_run run on run.id = entry.wire_run_id and run.enabled
+                                and run.system::text = any(string_to_array(activity.wire_systems, ','))
+              left join track_execution_package package on package.track_id = run.track_id
+              left join daily_report report on report.id = entry.report_id
+             where %1$s
+               and (cast(:executionPackageId as bigint) is null or package.execution_package_id = cast(:executionPackageId as bigint))
+               and (cast(:trackId as bigint) is null or run.track_id = cast(:trackId as bigint))
+             group by activity.id, run.track_id, package.execution_package_id, report.report_date
+            """.formatted(COUNTED, APPLIES);
+
     private final JdbcClient jdbc;
 
     /** Cuanto hay que hacer y cuanto esta hecho de una actividad en una via de un paquete. */
     public record ProgressRow(UUID activityId, Long trackId, Long executionPackageId, BigDecimal total, BigDecimal done) {
+    }
+
+    /** Lo hecho de una actividad en una via de un paquete un dia; {@code date} es nulo en lo puesto a mano, que no dice cuando. */
+    public record DoneRow(UUID activityId, Long trackId, Long executionPackageId, LocalDate date, BigDecimal quantity) {
+
+        /** Lo mismo, sin pasar de ese dia. */
+        public DoneRow notAfter(LocalDate day) {
+            return date == null || !date.isAfter(day) ? this : new DoneRow(activityId, trackId, executionPackageId, day, quantity);
+        }
     }
 
     /**
@@ -104,6 +140,16 @@ public class ProgressQueryRepository {
                 .param("trackId", trackId)
                 .query((row, index) -> new ProgressRow(row.getObject("activity_id", UUID.class), longOrNull(row.getObject("track_id")),
                         longOrNull(row.getObject("execution_package_id")), row.getBigDecimal("total"), row.getBigDecimal("done")))
+                .list();
+    }
+
+    /** Lo que cuenta, dia a dia: sumado da el {@code done} de {@link #findProgress}. */
+    public List<DoneRow> findDone(Long executionPackageId, Long trackId) {
+        return jdbc.sql(DONE)
+                .param("executionPackageId", executionPackageId)
+                .param("trackId", trackId)
+                .query((row, index) -> new DoneRow(row.getObject("activity_id", UUID.class), longOrNull(row.getObject("track_id")),
+                        longOrNull(row.getObject("execution_package_id")), row.getObject("report_date", LocalDate.class), row.getBigDecimal("quantity")))
                 .list();
     }
 

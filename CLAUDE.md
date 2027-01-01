@@ -46,7 +46,8 @@ Tres capas bajo `com.alejandro.mtoproduction`, el mismo reparto que `mto-resourc
   `mapper` (MapStruct, entidad → respuesta), `exception`.
 - `infrastructure` — `persistence` (entidades, repositorios, Envers), `web` (controladores, merge-patch,
   el manejador de errores; `ProductionApiPaths`, las rutas en un solo sitio), `messaging/rabbitmq`
-  (`MasterDataEventConsumer`, `ResourcesEventConsumer`), `messaging/outbox` (copia del de
+  (`MasterDataEventConsumer`, `ResourcesEventConsumer`), `export` (el panel en `.xlsx` y PDF, las piezas de
+  `mto-maintenance`), `messaging/outbox` (copia del de
   `mto-configuration`, la misma que llevan los hermanos), `stock` (`RestClientStockClient`, una copia
   reducida del de `mto-maintenance`, con su circuito `stock`), `persistence/repository/SessionAdvisoryLock`
   (el de `mto-maintenance`).
@@ -55,7 +56,7 @@ Tres capas bajo `com.alejandro.mtoproduction`, el mismo reparto que `mto-resourc
   (firma), `outbox`, `inbox`, `scheduling`, `stock` (`StockProperties`, `app.stock.*`, el cliente con la
   cuenta de servicio `mto-production-svc`, su circuito y `StockCircuitBreakerExecutorConfiguration`;
   `StockSyncProperties`, `app.stock.sync.*`; `StockSyncRetryConfiguration`, la vuelta de reintento),
-  auditoría JPA, OpenAPI, `Clock`.
+  `reports` (`ReportProperties`, `app.reports.time-zone`), auditoría JPA, OpenAPI, `Clock`.
 
 Las piezas comunes están copiadas de `mto-resources` con sus tests (`docs/01-architecture.md` dice cuáles):
 un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las operaciones de fondo.
@@ -96,10 +97,22 @@ un cambio en el origen se trae aquí con los mismos nombres. No se copiaron las 
   (`support_type_code`, `V14`) es del sistema del anterior. Sin rígida, la propuesta es la de siempre.
 - **El `code`, el `scope`, la `applicability` y la `stage` de una actividad no cambian nunca** (`updatable = false`): lo
   ya registrado se mide con ellos. Por la API solo cambian su nombre, su orden, su peso y si está activa.
-- **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada.
+- **El avance no se guarda: se calcula** (hecho / aplicable) con una consulta agregada, y **en un solo sitio**:
+  `WorkProgress` (con `ActivityWork`, una actividad en un ámbito), que `WorkReader` lee de la base y que usan el resumen,
+  cada vía, su mapa y el panel. Una cifra nueva del avance sale de ahí, nunca de otra consulta.
+- **El panel** (`GET /progress/dashboard`, `ProductionDashboardServiceImpl` → `ProductionDashboardAssembler`) cuenta lo
+  mismo con fechas (`ProgressQueryRepository.findDone`, las condiciones de `PROGRESS`: un cambio en una va a las dos).
+  Lo puesto a mano no tiene fecha: cuenta desde el principio y no es de ningún mes. Un parte con la fecha adelantada
+  cuenta ya. Los partes y las horas del periodo, `ProductionDashboardRepository`.
+- **Los nombres de paquetes y vías son una foto** (`infrastructure_name`, `V18`, `InfrastructureNameSynchronizer`), para
+  lo que se imprime: con la marca dentro del upsert, y un borrado no los quita. Donde no hay nombre la API dice nulo.
+- **Un informe es un `ReportDocument`** (figuras y tablas, sin saber el formato) que `DashboardReportLayout` arma con la
+  respuesta ya calculada, fuera de la transacción, y que escribe el `ReportExporter` de su formato. POI y OpenPDF solo se
+  importan en `infrastructure/export`. Va **en inglés** (`ReportLabels`; una actividad, por su código), y sus colores
+  (`ReportTone`) son los de las dos aplicaciones: un cambio en uno se lleva a los otros.
 - **El mapa de una vía llega dibujable** (`GET /tracks/{trackId}/map`, `TrackMapAssembler`): las posiciones sobre
   el eje de los postes, los carriles de los cantones y el estado de cada parte se calculan aquí
-  (`TrackMapLayout`), para que las dos aplicaciones solo dibujen; con cuatro lecturas, nunca una por poste. La
+  (`TrackMapLayout`), para que las dos aplicaciones solo dibujen; con unas pocas lecturas, nunca una por poste. La
   fase de una actividad (`stage`, `V9`) es lo que pinta de un poste, y como su `scope`, no cambia nunca.
 - **Una línea de un cantón puede decir entre qué KP se tendió** (`from_kp`, `to_kp`, `V10`: los dos o ninguno, dentro
   del cantón). Es opcional a propósito: lo de antes sigue valiendo por sus metros. El mapa pinta cada vano con lo
@@ -214,6 +227,8 @@ PostgreSQL real** con el contexto entero y un `RecordingEventPublisher` `@Primar
 las reglas son de filas; cada caso crea lo suyo con ids aleatorios porque la base se comparte, y los
 ejemplos de los productores pasan por el manejador real hasta la fila; lo que solo decide la base se prueba
 con dos hilos a la vez, `runAtOnce`; quien escribe se fija con `actAs(usuario, roles)`),
+`ReportExportLayerTest` (el panel de `support/DashboardSamples` en `.xlsx` y PDF, abiertos con POI y OpenPDF; con
+`REPORT_SAMPLES_DIR` deja los ficheros para mirarlos) y `ReportExportControllerMockMvcTest` (sus formatos y cabeceras por HTTP),
 `MessagingContractExamplesTest` (un JSON por evento publicado), `DomainModelTest`,
 `JpaEntityModelTest` (qué se audita y que las fotos son `@Immutable`), `StockClientTest` (el contrato con
 `mto-stock` contra un `MockRestServiceServer`: rutas, cuerpos, el origen de una salida con sus tres claves, un rechazo con su código y una caída; el

@@ -57,6 +57,9 @@
   diario, al 100 % por actividad o elemento a elemento, y se puede deshacer (`/progress/markings`); los cantones de
   una vía que no tiene ninguno se dan de alta de una vez desde su propuesta (`POST /wire-runs/proposals`). La
   pantalla, «Marcar avance», en las dos aplicaciones.
+- **El panel de producción** (`V18`). Cómo avanza la obra, un paquete o una vía en un periodo, frente a lo previsto: su
+  curva, su ritmo, sus fases, sus vías, sus actividades, sus partes y sus equipos (`GET /progress/dashboard`), en
+  pantalla en las dos aplicaciones («Panel») y en Excel y PDF.
 
 ## Siguiente
 
@@ -64,5 +67,5 @@ Nada planificado. El e2e de producción corre en el CI de `mto-frontend`, `mto-b
 
 ## Fuera, a propósito
 
-Certificaciones económicas, programa de obra con dependencias, exportación a Excel/PDF, fotos del parte,
+Certificaciones económicas, programa de obra con dependencias, fotos del parte,
 y que mantenimiento vea a los equipos de construcción como no disponibles.

@@ -10,6 +10,7 @@ Spring Boot 4.2 / Java 25, las mismas tres capas que `mto-resources` y `mto-main
 - `infrastructure` — `persistence` (entidades, repositorios con SQL nativo condicional, Envers), `web`
   (controladores, merge-patch, el manejador de errores), `messaging/rabbitmq` (los dos consumidores) y
   `messaging/outbox`.
+  También `export`: el panel como `.xlsx` (POI) y como PDF (OpenPDF), que solo se conocen ahí.
 - `configuration` — seguridad (resource server de Keycloak), `rabbitmq`, `messaging` (firma), `outbox`,
   `inbox` (su purga), `scheduling`, auditoría JPA, OpenAPI, `Clock`.
 
@@ -27,6 +28,7 @@ cambio en el origen se trae aquí:
 | Seguridad | `configuration/security` |
 | Errores y paginación | `GlobalExceptionHandler`, `ApiErrorResponse`, `PageResponse` |
 | Merge-patch | `MergePatch`, `MergePatchArgumentResolver`, `PatchRules` |
+| Informes en `.xlsx` y PDF | `application/dto/export`, `ReportExportService`, `infrastructure/export`: las piezas de `mto-maintenance`, solo con lo que usa el panel (sin los dibujos de vías ni los informes de tablas), y con la curva y las barras de avance de más |
 | Auditoría | `AuditableEntity`, `VersionedEntity`, `persistence/audit`, `EntityAuditService` |
 
 No se copiaron las operaciones de fondo (`BudgetedOperations`): nada aquí tarda lo bastante.
