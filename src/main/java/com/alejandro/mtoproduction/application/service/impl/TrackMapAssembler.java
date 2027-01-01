@@ -5,6 +5,7 @@ import com.alejandro.mtoproduction.domain.model.PlannedProgress;
 import com.alejandro.mtoproduction.domain.model.ReportRules;
 import com.alejandro.mtoproduction.domain.model.TrackMapLayout;
 import com.alejandro.mtoproduction.domain.model.TrackMapLayout.State;
+import com.alejandro.mtoproduction.domain.model.WeightedAverage;
 import com.alejandro.mtoproduction.domain.model.WireRunPlanner;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireRun;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkActivity;
@@ -12,7 +13,6 @@ import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElement
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkStage;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressQueryRepository;
-import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressQueryRepository.ProgressRow;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProgressQueryRepository.RecordedRow;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WireRunRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WorkElementRepository;
@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -28,10 +29,8 @@ import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 
 /**
  * Arma el mapa de produccion de una via con cuatro lecturas (el avance agregado, lo registrado, los elementos y
@@ -44,16 +43,16 @@ import java.util.function.Function;
 @RequiredArgsConstructor
 class TrackMapAssembler {
 
-    private static final int SCALE = 4;
     private static final BigDecimal[] NO_METRES = {BigDecimal.ZERO, BigDecimal.ZERO};
 
     private final ProgressQueryRepository progressRepository;
     private final WorkElementRepository elementRepository;
     private final WireRunRepository wireRunRepository;
 
-    /** @param catalogue las actividades activas, en el orden de la obra */
-    TrackMapResponse assemble(Long trackId, List<WorkActivity> catalogue) {
-        List<ProgressRow> rows = progressRepository.findProgress(null, trackId);
+    /** @param work lo que hay que hacer y lo hecho en la via, a dia de {@code today} */
+    TrackMapResponse assemble(Long trackId, WorkData work, LocalDate today) {
+        List<WorkActivity> catalogue = work.activities();
+        WorkProgress progress = work.progress();
         List<RecordedRow> recorded = progressRepository.findRecordedOnTrack(trackId);
         Map<String, Boolean> counted = new HashMap<>();
         for (RecordedRow row : recorded) {
@@ -118,7 +117,7 @@ class TrackMapAssembler {
         Map<UUID, WireRun> runsById = new HashMap<>();
         List<TrackMapResponse.WireRun> wireRuns = wireRuns(trackId, catalogue, recorded, poleKps, coverageOf, runsById);
         return new TrackMapResponse(trackId, elementRepository.findExecutionPackageOfTrack(trackId).orElse(null),
-                ratio(rows, catalogue, null), stages(rows, catalogue), poles, spans(shownPoles, wireRuns, coverageOf, runsById),
+                progress.ratio(today), stages(progress, today), poles, spans(shownPoles, wireRuns, coverageOf, runsById),
                 devices(elements, catalogue, counted, shownPoles, poleIndex, poleKps), wireRuns);
     }
 
@@ -189,11 +188,11 @@ class TrackMapAssembler {
         List<WireRun> shown = new ArrayList<>();
         List<BigDecimal[]> extents = new ArrayList<>();
         List<List<TrackMapResponse.WireActivity>> activitiesOfRun = new ArrayList<>();
-        List<Weighted> ratios = new ArrayList<>();
+        List<WeightedAverage> ratios = new ArrayList<>();
         for (WireRun run : wireRunRepository.findByTrackIdOrderByStartKpAscIdAsc(trackId)) {
             List<TrackMapResponse.WireActivity> activities = new ArrayList<>();
             List<Coverage> coverages = new ArrayList<>();
-            Weighted ratio = new Weighted();
+            WeightedAverage ratio = new WeightedAverage();
             boolean anything = false;
             for (WorkActivity activity : wiring) {
                 // Solo lo que le aplica a su sistema: un tramo de rigida no lleva sustentador ni pendolas.
@@ -404,42 +403,12 @@ class TrackMapAssembler {
         }
     }
 
-    /** El avance de cada fase con algo que hacer en la via, ponderando sus actividades como el total. */
-    private static List<TrackMapResponse.Stage> stages(List<ProgressRow> rows, List<WorkActivity> catalogue) {
-        List<TrackMapResponse.Stage> stages = new ArrayList<>();
-        for (WorkStage stage : WorkStage.values()) {
-            BigDecimal ratio = ratio(rows, catalogue, stage);
-            if (ratio == null) {
-                continue;
-            }
-            // Hecha es hecha del todo, no un 99,996 % redondeado: se mira lo que queda, no la fraccion.
-            boolean complete = catalogue.stream().filter(activity -> activity.getStage() == stage)
-                    .allMatch(activity -> sum(rows, activity, ProgressRow::done).compareTo(sum(rows, activity, ProgressRow::total)) >= 0);
-            boolean started = catalogue.stream().filter(activity -> activity.getStage() == stage)
-                    .anyMatch(activity -> sum(rows, activity, ProgressRow::done).signum() > 0);
-            stages.add(new TrackMapResponse.Stage(stage, ratio, TrackMapLayout.state(complete, started)));
-        }
-        return stages;
-    }
-
-    /** {@code suma(peso x hecho/total) / suma(peso)} de las actividades con algo que hacer; de una fase, o de todas. */
-    private static BigDecimal ratio(List<ProgressRow> rows, List<WorkActivity> catalogue, WorkStage stage) {
-        Weighted ratio = new Weighted();
-        for (WorkActivity activity : catalogue) {
-            if (stage != null && activity.getStage() != stage) {
-                continue;
-            }
-            BigDecimal total = sum(rows, activity, ProgressRow::total);
-            if (total.signum() > 0) {
-                ratio.add(activity.getWeight(), PlannedProgress.fraction(sum(rows, activity, ProgressRow::done), total));
-            }
-        }
-        return ratio.value();
-    }
-
-    private static BigDecimal sum(List<ProgressRow> rows, WorkActivity activity, Function<ProgressRow, BigDecimal> value) {
-        return rows.stream().filter(row -> row.activityId().equals(activity.getId())).map(value).filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    /** El avance de cada fase. Hecha es hecha del todo, no un 99,996 % redondeado. */
+    private static List<TrackMapResponse.Stage> stages(WorkProgress progress, LocalDate today) {
+        return progress.byStage().entrySet().stream()
+                .map(stage -> new TrackMapResponse.Stage(stage.getKey(), stage.getValue().ratio(today),
+                        TrackMapLayout.state(stage.getValue().isFinished(today), stage.getValue().isStarted(today))))
+                .toList();
     }
 
     /** Lo que le aplica a algo, lo que cuenta y lo que esta en un borrador, con los nombres de lo que falta. */
@@ -468,24 +437,6 @@ class TrackMapAssembler {
 
         TrackMapResponse.Part part() {
             return new TrackMapResponse.Part(TrackMapLayout.state(done == total, started()), total, done, draft, List.copyOf(pending));
-        }
-    }
-
-    /** Una media ponderada que no cuenta lo que no tiene peso; nula si no hay nada que promediar. */
-    private static final class Weighted {
-        private BigDecimal weights = BigDecimal.ZERO;
-        private BigDecimal sum = BigDecimal.ZERO;
-
-        void add(BigDecimal weight, BigDecimal value) {
-            if (weight == null || weight.signum() <= 0 || value == null) {
-                return;
-            }
-            weights = weights.add(weight);
-            sum = sum.add(weight.multiply(value));
-        }
-
-        BigDecimal value() {
-            return weights.signum() <= 0 ? null : sum.divide(weights, SCALE, RoundingMode.HALF_UP);
         }
     }
 }

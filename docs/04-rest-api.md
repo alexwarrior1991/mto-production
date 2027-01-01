@@ -17,6 +17,7 @@ Base `/api/v1/production`; detrás del gateway, `/api/production`. Swagger en `/
 
 | Partes | `GET /daily-reports` (paginado: `search`, `teamId`, `executionPackageId`, `status`, `shift`, `from`, `to`), `GET /daily-reports/{id}`, `POST /daily-reports`, `PATCH /daily-reports/{id}`, `DELETE /daily-reports/{id}`, `PUT /daily-reports/{id}/people`, `PUT /daily-reports/{id}/vehicles`, `POST /daily-reports/{id}/entries`, `DELETE /daily-reports/{id}/entries/{entryId}`, `POST /daily-reports/{id}/materials`, `DELETE /daily-reports/{id}/materials/{lineId}`, `POST /daily-reports/{id}/materials/{lineId}/sync`, `POST .../submit`, `POST .../approve`, `POST .../reject`, `GET .../revisions` |
 | Avance | `GET /progress?executionPackageId=`, `GET /progress/tracks?executionPackageId=&stationId=` (con `stationId`, solo las vías que pasan por esa estación, sea la primera de la vía o no), `GET /progress/teams?from=&to=`, `GET /tracks/{trackId}/progress`, `GET /tracks/{trackId}/map` |
+| Panel | `GET /progress/dashboard?executionPackageId=&trackId=&from=&to=&format=` (`json`, el de por defecto, `xlsx` o `pdf`) |
 | Avance a mano | `GET /progress/markings/status?executionPackageId=&trackId=&trackId=`, `POST /progress/markings`, `POST /progress/markings/clear`, `GET /progress/markings?executionPackageId=` (paginado, lo más reciente primero), `POST /progress/markings/{id}/undo` |
 | Objetivos | `GET /targets?executionPackageId=`, `PUT /targets/{executionPackageId}/{activityCode}`, `DELETE /targets/{executionPackageId}/{activityCode}` |
 
@@ -34,6 +35,16 @@ en el mapa cada poste dice si es un soporte de rígida (`rigid`) y cada vano de 
 orden de la obra): las actividades de cada fase con algo que hacer, ponderadas por su peso como el total, con lo
 previsto y su estado solo de las que tienen objetivo. Cada actividad del resumen dice su `stage`, que es con lo que
 el panel las agrupa.
+
+`GET /progress/dashboard` es el **panel de producción**, ya calculado (`docs/02-domain-model.md`, *El panel*). Todo es
+opcional: sin `executionPackageId` ni `trackId`, toda la obra; sin `from` ni `to`, de su primer día al último. Trae el
+avance frente a lo previsto (`progress {ratio, plannedRatio, gap, status}`), el ritmo (`pace {ratioPerMonth, days,
+expectedEnd}`, nulo sin partes), `plannedEnd`, la curva (`curve [{date, ratio, plannedRatio}]`: la víspera, cada fin de
+mes, hoy y el último día; `ratio` es nulo en lo que no ha pasado), el avance por fase, por paquete y por vía (lo que no
+es de ninguna vía, con `trackId` nulo), cada actividad con lo hecho y lo previsto cada mes, cuántas hay en cada
+situación, los partes del periodo por estado y lo trabajado por cada equipo. Un fin anterior al inicio, un periodo de
+más de diez años o un `format` desconocido son 400 `VAL-001`. Con `format=xlsx` o `pdf` la respuesta es el fichero,
+como adjunto (`production-dashboard-<desde>-<hasta>-<paquete>-<vía>`).
 
 Una actividad se nombra por su `code`, que no cambia; lo demás, por su `id`.
 

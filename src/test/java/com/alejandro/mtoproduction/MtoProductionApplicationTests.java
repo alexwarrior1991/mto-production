@@ -7,6 +7,7 @@ import com.alejandro.mtoproduction.application.service.InboxPurgeService;
 import com.alejandro.mtoproduction.application.service.ActivityService;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
 import com.alejandro.mtoproduction.application.service.MaterialUsageService;
+import com.alejandro.mtoproduction.application.service.ProductionDashboardService;
 import com.alejandro.mtoproduction.application.service.ProgressService;
 import com.alejandro.mtoproduction.application.service.StockClient;
 import com.alejandro.mtoproduction.application.service.StockSyncRetryService;
@@ -99,13 +100,14 @@ class MtoProductionApplicationTests extends PostgreSQLTestContainer {
         assertNotNull(context.getBean(SchedulingConfiguration.class), "The pool of the @Scheduled jobs");
         for (Class<?> type : List.of(DomainEventPublisher.class, InboxMessageService.class, InboxPurgeService.class,
                 IncomingEventProcessor.class, EntityAuditService.class, WorkElementService.class, TeamService.class,
-                ActivityService.class, WireRunService.class, DailyReportService.class, ProgressService.class, TargetService.class,
+                ActivityService.class, WireRunService.class, DailyReportService.class, ProgressService.class, ProductionDashboardService.class,
+                TargetService.class,
                 MaterialUsageService.class, StockSyncRetryService.class, StockClient.class)) {
             assertNotNull(context.getBean(type), type.getSimpleName());
         }
         // De que sale que hay que construir, quien lo construye y con que.
         assertEquals(Set.of("mto-configuration:profile", "mto-configuration:cantilever", "mto-configuration:disconnector",
-                        "mto-configuration:section-insulator", "mto-configuration:track", "mto-resources:team", "mto-resources:vehicle"),
+                        "mto-configuration:section-insulator", "mto-configuration:track", "mto-configuration:execution-package", "mto-resources:team", "mto-resources:vehicle"),
                 handlers.stream().map(handler -> handler.sourceService() + ":" + handler.entityName()).collect(Collectors.toSet()));
     }
 

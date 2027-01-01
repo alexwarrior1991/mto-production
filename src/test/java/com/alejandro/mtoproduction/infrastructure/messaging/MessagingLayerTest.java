@@ -209,7 +209,7 @@ class MessagingLayerTest {
      */
     @Test
     void theExamplesOfConfigurationAreReadByTheConverterOfTheChannel() throws IOException {
-        for (String entity : List.of("profile", "cantilever", "disconnector", "section-insulator", "track")) {
+        for (String entity : List.of("profile", "cantilever", "disconnector", "section-insulator", "track", "execution-package")) {
             MasterDataChangedMessage message = read("/contracts/mto-configuration/master-data-" + entity + "-updated.json",
                     MasterDataChangedMessage.class);
 

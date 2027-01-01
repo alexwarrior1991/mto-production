@@ -132,6 +132,65 @@ class DomainModelTest {
     }
 
     @Test
+    void aWeightedAverageLeavesOutWhatHasNoWeightOrNoValue() {
+        WeightedAverage average = new WeightedAverage();
+        assertNull(average.value(), "Nothing to average");
+        average.add(new BigDecimal("3"), new BigDecimal("0.5"));
+        average.add(new BigDecimal("1"), BigDecimal.ONE);
+        average.add(new BigDecimal("9"), null);
+        average.add(BigDecimal.ZERO, BigDecimal.ONE);
+        assertEquals(new BigDecimal("0.6250"), average.value());
+    }
+
+    /** El ritmo es una regla de tres de los ultimos dias; sin avance no hay fecha, y una absurda tampoco se dice. */
+    @Test
+    void thePaceIsWhatWasGainedTurnedIntoAMonthAndWhereItLeads() {
+        LocalDate today = LocalDate.parse("2026-12-31");
+
+        WorkPace pace = WorkPace.of(new BigDecimal("0.20"), new BigDecimal("0.38"), today, 90).orElseThrow();
+        assertEquals(0, new BigDecimal("0.06").compareTo(pace.ratioPerMonth()));
+        assertEquals(today.plusDays(310), pace.expectedEnd(), "0.62 left at 0.002 a day");
+
+        WorkPace stopped = WorkPace.of(new BigDecimal("0.38"), new BigDecimal("0.38"), today, 90).orElseThrow();
+        assertEquals(0, stopped.ratioPerMonth().signum());
+        assertNull(stopped.expectedEnd(), "At no pace it never ends");
+        assertNull(WorkPace.of(new BigDecimal("0.9"), BigDecimal.ONE, today, 90).orElseThrow().expectedEnd(), "Already finished");
+        assertNull(WorkPace.of(BigDecimal.ZERO, new BigDecimal("0.0001"), today, 90).orElseThrow().expectedEnd(), "Centuries away");
+        assertTrue(WorkPace.of(BigDecimal.ZERO, BigDecimal.ONE, today, 0).isEmpty(), "No days, no pace");
+        assertTrue(WorkPace.of(null, null, today, 90).isEmpty(), "Nothing to do");
+    }
+
+    @Test
+    void thePeriodSaysItsMonthsAndTheDaysWhereTheCurveIsLookedAt() {
+        WorkPeriod period = new WorkPeriod(LocalDate.parse("2026-10-15"), LocalDate.parse("2027-01-31"));
+        LocalDate today = LocalDate.parse("2026-12-20");
+
+        assertTrue(period.violation().isEmpty());
+        assertEquals(today, period.asOf(today));
+        assertEquals(List.of("2026-10", "2026-11", "2026-12"), period.monthsUntil(today).stream().map(Object::toString).toList());
+        assertEquals(List.of("2026-10-14", "2026-10-31", "2026-11-30", "2026-12-20", "2026-12-31", "2027-01-31"),
+                period.milestones(today).stream().map(Object::toString).toList(), "The eve, each month end, today and the last day, once");
+
+        assertEquals(LocalDate.parse("2027-01-31"), period.asOf(LocalDate.parse("2028-01-01")), "A period that is over");
+        assertTrue(period.monthsUntil(LocalDate.parse("2026-09-30")).isEmpty(), "One that has not started");
+        assertTrue(new WorkPeriod(today, today.minusDays(1)).violation().isPresent());
+        assertTrue(new WorkPeriod(today, today.plusYears(11)).violation().isPresent());
+        assertEquals(today.plusYears(WorkPeriod.MAX_YEARS), WorkPeriod.ofTheWorks(today, LocalDate.parse("2206-01-01")).to(), "A mistyped year does not stretch it");
+    }
+
+    @Test
+    void theSituationOfAnActivitySaysItInOneWord() {
+        BigDecimal total = new BigDecimal("40000");
+        BigDecimal half = new BigDecimal("0.5");
+        assertEquals(ActivitySituation.FINISHED, ActivitySituation.of(total, total, half));
+        assertEquals(ActivitySituation.ON_TRACK, ActivitySituation.of(total, new BigDecimal("39999"), BigDecimal.ONE), "One metre short is not finished");
+        assertEquals(ActivitySituation.AHEAD, ActivitySituation.of(total, new BigDecimal("30000"), half));
+        assertEquals(ActivitySituation.BEHIND, ActivitySituation.of(total, BigDecimal.ZERO, half));
+        assertEquals(ActivitySituation.NOT_DUE, ActivitySituation.of(total, BigDecimal.ZERO, new BigDecimal("0.0000")));
+        assertEquals(ActivitySituation.UNPLANNED, ActivitySituation.of(total, BigDecimal.ZERO, null));
+    }
+
+    @Test
     void aKpFallsOnTheAxisOfThePolesBetweenItsTwoNeighbours() {
         List<BigDecimal> poles = Arrays.asList(new BigDecimal("100"), new BigDecimal("150"), null, new BigDecimal("250"));
 

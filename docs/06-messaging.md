@@ -10,7 +10,7 @@ con sus mismos atributos.
 
 | De | Exchange | Cola | Clave | Para qué |
 |---|---|---|---|---|
-| `mto-configuration` | `mto.master-data.exchange` | `mto.production.master-data.queue` | `mto.master-data.#` | Qué hay que construir: `profile`, `cantilever`, `disconnector`, `section-insulator` y el borrado de una `track`; lo demás se ignora |
+| `mto-configuration` | `mto.master-data.exchange` | `mto.production.master-data.queue` | `mto.master-data.#` | Qué hay que construir: `profile`, `cantilever`, `disconnector`, `section-insulator` y el borrado de una `track`; y cómo se llaman las cosas: el nombre de cada `track` y de cada `execution-package`. Lo demás se ignora |
 | `mto-resources` | `mto.resources.exchange` | `mto.production.resources.queue` | `mto.resources.team.*` y `mto.resources.vehicle.*` | Quién construye y con qué: los equipos de construcción (con sus personas y sus `vehicles`) y la flota |
 
 Cada consumidor comprueba la firma, que el sobre trae lo mínimo y que viene de quien dice; lo que no tiene
@@ -31,7 +31,8 @@ el evento del perfil da de alta las que lista, que es lo que trae el republicado
 
 **Carga inicial**: el republicado de cada productor
 (`POST /api/v1/configuration/master-data/republish?entity=profile&trackId=`, `POST /actuator/republish` de
-`mto-resources`). Un duplicado tardío lo para la marca de secuencia de cada upsert, no el inbox, que se
+`mto-resources`). Los nombres de lo que existía antes de `V18` llegan al republicar `execution-package` y `track`, una
+vez («Todo», en la pantalla Trabajos, los lleva). Un duplicado tardío lo para la marca de secuencia de cada upsert, no el inbox, que se
 purga (`app.inbox.*`: 30 días lo procesado, 90 lo fallido).
 
 ## Lo que publica

@@ -19,4 +19,10 @@ final class MasterDataHandlers {
                 || MasterDataOperation.CREATED.routingValue().equals(event.eventName())
                 || MasterDataOperation.UPDATED.routingValue().equals(event.eventName());
     }
+
+    /** El id de lo que cambio en {@code mto-configuration}. Sin el, el evento no se puede aplicar y va a la DLQ. */
+    static long sourceId(IncomingEvent event) {
+        return EventValues.id(event.values().get("id")).or(() -> EventValues.id(event.entityId()))
+                .orElseThrow(() -> new IllegalArgumentException("Event of a " + event.entityName() + " without an id: " + event.entityId()));
+    }
 }

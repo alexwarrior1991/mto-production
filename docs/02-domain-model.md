@@ -199,6 +199,32 @@ mano.
 - El rendimiento (`GET /progress/teams`) es lo que hizo cada equipo de cada actividad entre dos fechas: la
   cantidad, en cuántos días y con cuántas horas de persona.
 
+## El panel
+
+`GET /progress/dashboard` dice cómo avanza la obra, un paquete o una vía en un periodo. No guarda nada: sale de las
+líneas de avance, de sus partes y de los objetivos. Lo calcula `WorkProgress`, **la misma cuenta que el avance de
+arriba**, así que el panel y el resumen no pueden decir dos cifras distintas.
+
+- **El periodo.** Sin decirlo es la obra entera: del primer parte o el primer objetivo al último objetivo, o a hoy si
+  ya pasó; diez años como mucho. El avance es el que había su último día, u hoy si acaba después (`asOf`). El total
+  es siempre lo que hay que hacer hoy: no se guarda desde cuándo existe cada cosa.
+- **Lo puesto a mano no dice cuándo se hizo**: cuenta desde el principio (la curva empieza donde está) y no es de
+  ningún mes. Cada actividad dice cuánto es (`undated`).
+- **Frente a lo previsto** (`gap`) solo se comparan las actividades con objetivo, lo real y lo previsto de las mismas.
+- **El ritmo** (`WorkPace`) es lo ganado en los últimos 90 días, o desde el primer parte si hace menos, llevado a un
+  mes; y a ese paso, cuándo acabaría. Es una regla de tres, no un programa: sin avance no hay fecha, y a más de
+  veinte años tampoco.
+- **La situación** de una actividad (`ActivitySituation`) es una de seis: `FINISHED` (todo hecho, no lo que redondea
+  al 100 %), `AHEAD`, `ON_TRACK`, `BEHIND`, `NOT_DUE` (aún no toca y no se ha empezado) o `UNPLANNED` (sin objetivo).
+- **Los partes y las horas** son los del periodo; las horas, de los enviados y aprobados. Un parte no es de una vía: de
+  una son los que tienen alguna línea sobre ella, y de sus horas, la parte de sus líneas que es suya.
+- **Los nombres** de paquetes y vías son los de `infrastructure_name`, que guardan sus eventos. Sin nombre, la
+  respuesta lo dice con un nulo y quien la pinta usa el id.
+
+El mismo panel sale en `.xlsx`, con gráficas de Excel sobre sus datos, y en PDF (`?format=`). Los ficheros van en
+inglés, como los de `mto-maintenance`: una actividad se nombra por su código («Pole erection»), porque el catálogo está
+en español.
+
 ## Avance puesto a mano (`progress_marking`)
 
 Lo normal es que el avance entre por los partes. Lo que ya estaba hecho en una línea **antes de esta aplicación** se

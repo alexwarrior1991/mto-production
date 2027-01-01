@@ -63,6 +63,11 @@ tiene un plazo total (`APP_STOCK_READ_TIMEOUT`, 8 s) y pasa por el circuito `sto
 parte espera a sus salidas como mucho `APP_STOCK_SYNC_DEADLINE` (10 s), y lo que no salió se reintenta solo cada
 `APP_STOCK_SYNC_RETRY_INTERVAL` (5 min; `APP_STOCK_SYNC_RETRY_ENABLED=false` lo apaga).
 
+**El panel** (`GET /progress/dashboard`) sale también en `.xlsx` y en PDF, en inglés; la zona en la que dicen cuándo se
+generaron es `APP_REPORT_TIME_ZONE` (`Asia/Jerusalem`, como en `mto-maintenance`). Los nombres de los paquetes y las
+vías llegan por evento (`V18`): en una instalación que ya tenía datos, **republica «Todo» una vez** desde Trabajos para
+que los ficheros los lleven.
+
 ## Carga inicial
 
 Tras desplegarlo por primera vez, lo que ya existía en los productores se trae republicándolo allí: los

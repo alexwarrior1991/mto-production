@@ -13,6 +13,7 @@ import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventContex
 import com.alejandro.mtoproduction.application.dto.messaging.IncomingEventMessage;
 import com.alejandro.mtoproduction.application.dto.messaging.MasterDataChangedMessage;
 import com.alejandro.mtoproduction.application.dto.progress.ActivityProgressResponse;
+import com.alejandro.mtoproduction.application.dto.progress.ProductionDashboardResponse;
 import com.alejandro.mtoproduction.application.dto.progress.ProgressSummaryResponse;
 import com.alejandro.mtoproduction.application.dto.progress.StageProgressResponse;
 import com.alejandro.mtoproduction.application.dto.progress.TeamPerformanceResponse;
@@ -42,9 +43,11 @@ import com.alejandro.mtoproduction.application.exception.ReportRuleException;
 import com.alejandro.mtoproduction.application.exception.ScopeDeniedException;
 import com.alejandro.mtoproduction.application.service.DailyReportService;
 import com.alejandro.mtoproduction.application.service.ProgressMarkingService;
+import com.alejandro.mtoproduction.application.service.ProductionDashboardService;
 import com.alejandro.mtoproduction.application.service.ProgressService;
 import com.alejandro.mtoproduction.application.service.TargetService;
 import com.alejandro.mtoproduction.configuration.security.SecurityRoles;
+import com.alejandro.mtoproduction.domain.model.ActivitySituation;
 import com.alejandro.mtoproduction.domain.model.PlannedProgress;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.DailyReportStatus;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.ReportPersonRole;
@@ -76,6 +79,7 @@ import com.alejandro.mtoproduction.infrastructure.persistence.entity.WireSystem;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkElementType;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkScope;
 import com.alejandro.mtoproduction.infrastructure.persistence.entity.WorkUnit;
+import com.alejandro.mtoproduction.infrastructure.persistence.repository.InfrastructureNameRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.ProductionTeamRepository;
 import com.alejandro.mtoproduction.infrastructure.persistence.repository.WorkElementRepository;
 import com.alejandro.mtoproduction.support.PostgreSQLTestContainer;
@@ -102,6 +106,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -183,6 +188,10 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
     private DailyReportService reports;
     @Autowired
     private ProgressService progress;
+    @Autowired
+    private ProductionDashboardService dashboard;
+    @Autowired
+    private InfrastructureNameRepository names;
     @Autowired
     private ProgressMarkingService markings;
     @Autowired
@@ -1384,6 +1393,169 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
         targets.delete(ep, "SETTING_OUT");
         assertTrue(targets.findAll(ep).isEmpty());
         assertThrows(NotFoundException.class, () -> targets.delete(ep, "SETTING_OUT"));
+    }
+
+    /**
+     * El panel cuenta lo mismo que el resumen, y ademas cuando: la curva va de la vispera del primer dia al ultimo
+     * previsto, lo puesto a mano cuenta desde el principio y no es de ningun mes, y los partes y las horas son los del
+     * periodo.
+     */
+    @Test
+    void theDashboardSaysTheProgressOfTheSummaryAndWhenEachThingWasDone() {
+        long ep = randomId();
+        long track = randomId();
+        long other = randomId();
+        handle(CONFIGURATION, event("execution-package", ep, "updated", Map.of("id", ep, "name", "EP6")), 1L);
+        handle(CONFIGURATION, event("track", track, "updated", Map.of("id", track, "name", "TRACK 2")), 1L);
+        handle(CONFIGURATION, event("track", other, "updated", Map.of("id", other, "name", "TRACK 10")), 1L);
+        UUID team = constructionTeam(ep);
+        List<UUID> poles = profilesWithFoundation(track, ep, 4);
+        List<UUID> others = profilesWithFoundation(other, ep, 2);
+        WireRunResponse run = wireRuns.create(new WireRunRequest("C-01", track, new BigDecimal("0"), new BigDecimal("1000"), null, null));
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        targets.put(ep, "SETTING_OUT", new TargetRequest(today.minusDays(19), today.plusDays(20), null));
+
+        UUID first = reports.create(new DailyReportRequest(today.minusDays(10), WorkShift.DAY, team, ep, null, null)).id();
+        add(first, "SETTING_OUT", poles.get(0));
+        add(first, "SETTING_OUT", others.get(0));
+        reports.submit(first);
+        UUID second = reports.create(new DailyReportRequest(today.minusDays(3), WorkShift.DAY, team, ep, null, null)).id();
+        add(second, "SETTING_OUT", poles.get(1));
+        reports.addEntries(second, new ProgressEntriesRequest("MESSENGER_STRINGING", null, run.id(), new BigDecimal("400.5"), null));
+        reports.submit(second);
+        reports.approve(second);
+        add(reports.create(new DailyReportRequest(today, WorkShift.DAY, team, ep, null, null)).id(), "SETTING_OUT", poles.get(2));
+        markings.mark(marking(ep, List.of(other), "SETTING_OUT").elements(others.get(1)).build());
+
+        ProductionDashboardResponse panel = dashboard.dashboard(ep, null, null, null);
+
+        assertEquals(List.of(today.minusDays(19), today.plusDays(20), today), List.of(panel.from(), panel.to(), panel.asOf()), "The whole works");
+        assertEquals("EP6", panel.executionPackageName());
+        ProgressSummaryResponse summary = progress.summary(ep);
+        assertEquals(summary.ratio(), panel.progress().ratio());
+        assertEquals(summary.plannedRatio(), panel.progress().plannedRatio());
+        for (ProductionDashboardResponse.ActivityProgress counted : panel.activities()) {
+            assertEquals(0, activity(summary, counted.code()).done().compareTo(counted.done()), counted.code());
+            assertEquals(activity(summary, counted.code()).ratio(), counted.progress().ratio(), counted.code());
+        }
+
+        ProductionDashboardResponse.ActivityProgress settingOut = activity(panel, "SETTING_OUT");
+        assertEquals("4 of 6, 1 by hand", "%s of %s, %s by hand".formatted(settingOut.done().intValueExact(), settingOut.total().intValueExact(),
+                settingOut.undated().intValueExact()));
+        assertEquals(0, new BigDecimal("0.5").compareTo(settingOut.progress().plannedRatio()), "Twenty of forty days");
+        assertEquals(0, new BigDecimal("0.1667").compareTo(settingOut.progress().gap()));
+        assertEquals(ActivitySituation.AHEAD, settingOut.situation());
+        assertEquals(0, new BigDecimal("3").compareTo(sumOf(settingOut, ProductionDashboardResponse.MonthlyWork::done)), "What was marked by hand is of no month");
+        assertEquals(0, new BigDecimal("3").compareTo(sumOf(settingOut, ProductionDashboardResponse.MonthlyWork::planned)), "Half of six by today");
+        assertEquals(ActivitySituation.UNPLANNED, activity(panel, "MESSENGER_STRINGING").situation());
+        assertNull(activity(panel, "MESSENGER_STRINGING").months().getFirst().planned());
+        assertEquals(panel.activities().size(), panel.situations().stream().mapToLong(ProductionDashboardResponse.SituationCount::activities).sum());
+
+        // La curva: la vispera solo esta lo puesto a mano, hoy lo de hoy, y de lo que viene solo lo previsto.
+        ProductionDashboardResponse.CurvePoint eve = panel.curve().getFirst();
+        assertEquals(today.minusDays(20), eve.date());
+        assertTrue(eve.ratio().signum() > 0 && eve.ratio().compareTo(panel.progress().ratio()) < 0, eve.toString());
+        assertEquals(0, eve.plannedRatio().signum());
+        assertEquals(panel.progress().ratio(), panel.curve().stream().filter(point -> point.date().equals(today)).findFirst().orElseThrow().ratio());
+        assertNull(panel.curve().getLast().ratio(), "It has not happened yet");
+        assertEquals(0, BigDecimal.ONE.compareTo(panel.curve().getLast().plannedRatio()));
+        assertEquals(11, panel.pace().days(), "Since the first report, not ninety");
+        assertTrue(panel.pace().ratioPerMonth().signum() > 0);
+        assertTrue(panel.pace().expectedEnd().isAfter(today));
+        assertEquals(today.plusDays(20), panel.plannedEnd());
+
+        assertEquals(List.of("EP6"), panel.byPackage().stream().map(ProductionDashboardResponse.PlaceProgress::executionPackageName).toList());
+        assertEquals(List.of("TRACK 2", "TRACK 10"), panel.byTrack().stream().map(ProductionDashboardResponse.PlaceProgress::trackName).toList(),
+                "As a person would sort them");
+        assertEquals(progress.byTrack(ep).stream().filter(row -> row.trackId().equals(track)).findFirst().orElseThrow().ratio(),
+                panel.byTrack().getFirst().progress().ratio());
+        assertEquals(WorkStage.FOUNDATION, panel.byStage().getFirst().stage());
+
+        assertEquals("3 reports: 1 draft, 1 submitted, 1 approved", "%d reports: %d draft, %d submitted, %d approved".formatted(
+                panel.reports().total(), panel.reports().draft(), panel.reports().submitted(), panel.reports().approved()));
+        assertEquals(new BigDecimal("80.00"), panel.reports().personHours(), "Two days of five people; the draft does not count");
+        assertEquals(List.of(2L), panel.teams().stream().map(ProductionDashboardResponse.TeamWork::reports).toList());
+
+        // De una via: lo suyo, los partes que la tocan y de sus horas, la parte de sus lineas.
+        ProductionDashboardResponse ofTrack = dashboard.dashboard(null, other, null, null);
+        assertEquals("TRACK 10", ofTrack.trackName());
+        assertEquals(progress.track(other).ratio(), ofTrack.progress().ratio());
+        assertEquals(0, new BigDecimal("0.5").compareTo(ofTrack.progress().plannedRatio()), "The target of its package");
+        assertEquals(1, ofTrack.reports().total());
+        assertEquals(new BigDecimal("20.00"), ofTrack.reports().personHours(), "One of the two entries of a report of forty hours");
+    }
+
+    /** Un periodo que ya acabo se cuenta a su ultimo dia, y el que no se entiende se dice. */
+    @Test
+    void theDashboardOfAPeriodCountsWhatWasDoneByItsLastDay() {
+        long ep = randomId();
+        long track = randomId();
+        UUID team = constructionTeam(ep);
+        List<UUID> poles = profilesWithFoundation(track, ep, 4);
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        for (int index = 0; index < 3; index++) {
+            UUID report = reports.create(new DailyReportRequest(today.minusDays(40L - 20L * index), WorkShift.DAY, team, ep, null, null)).id();
+            add(report, "SETTING_OUT", poles.get(index));
+            reports.submit(report);
+        }
+
+        ProductionDashboardResponse panel = dashboard.dashboard(ep, null, today.minusDays(30), today.minusDays(10));
+
+        assertEquals(today.minusDays(10), panel.asOf());
+        ProductionDashboardResponse.ActivityProgress settingOut = activity(panel, "SETTING_OUT");
+        assertEquals(0, new BigDecimal("2").compareTo(settingOut.done()), "The one of today came later");
+        assertEquals(0, BigDecimal.ONE.compareTo(sumOf(settingOut, ProductionDashboardResponse.MonthlyWork::done)), "And one was before");
+        assertEquals(1, panel.reports().submitted());
+        assertNull(panel.progress().plannedRatio());
+        assertNull(panel.progress().gap());
+        assertNull(panel.plannedEnd());
+        assertTrue(panel.curve().stream().allMatch(point -> point.ratio() != null && point.plannedRatio() == null), "It is over, and nothing was planned");
+
+        assertThrows(ValidationException.class, () -> dashboard.dashboard(ep, null, today, today.minusDays(1)));
+        assertThrows(ValidationException.class, () -> dashboard.dashboard(ep, null, today.minusYears(11), today));
+
+        // Un parte con la fecha adelantada cuenta ya, como en el resumen.
+        UUID early = reports.create(new DailyReportRequest(today.plusDays(5), WorkShift.DAY, team, ep, null, null)).id();
+        add(early, "SETTING_OUT", poles.get(3));
+        reports.submit(early);
+        assertEquals(progress.summary(ep).ratio(), dashboard.dashboard(ep, null, null, null).progress().ratio());
+    }
+
+    @Test
+    void theDashboardOfSomethingWithNothingToDoIsEmptyAndDoesNotFail() {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+
+        ProductionDashboardResponse panel = dashboard.dashboard(randomId(), null, null, null);
+
+        assertEquals(List.of(today, today, today), List.of(panel.from(), panel.to(), panel.asOf()));
+        assertNull(panel.executionPackageName());
+        assertEquals(new ProductionDashboardResponse.Progress(null, null, null, null), panel.progress());
+        assertNull(panel.pace());
+        assertEquals(List.of(), panel.activities());
+        assertEquals(List.of(), panel.byTrack());
+        assertEquals(List.of(), panel.teams());
+        assertEquals(2, panel.curve().size());
+        assertTrue(panel.situations().stream().allMatch(situation -> situation.activities() == 0));
+        assertEquals(new BigDecimal("0.00"), panel.reports().personHours());
+    }
+
+    /** El nombre de un paquete y el de una via son los de su ultimo evento, y no se olvidan al borrarlos. */
+    @Test
+    void theNamesOfPackagesAndTracksAreTheOnesOfTheirLastEvent() throws IOException {
+        handle(CONFIGURATION, masterDataExample("execution-package"), null);
+        handle(CONFIGURATION, masterDataExample("track"), null);
+        assertEquals("EP5", names.findAll(InfrastructureNameRepository.Kind.EXECUTION_PACKAGE).get(5L));
+        assertEquals(masterDataExample("track").values().get("name"),
+                names.findAll(InfrastructureNameRepository.Kind.TRACK).get(id(masterDataExample("track"))));
+
+        long track = randomId();
+        handle(CONFIGURATION, event("track", track, "created", Map.of("id", track, "name", "VIA 3")), 10L);
+        handle(CONFIGURATION, event("track", track, "updated", Map.of("id", track, "name", "VIA 1")), 9L);
+        assertEquals("VIA 3", names.findAll(InfrastructureNameRepository.Kind.TRACK).get(track), "An older event says nothing");
+        handle(CONFIGURATION, event("track", track, "updated", Map.of("id", track, "name", "VIA 3 BIS")), 11L);
+        handle(CONFIGURATION, event("track", track, "updated", Map.of("id", track)), 12L);
+        handle(CONFIGURATION, event("track", track, "deleted", Map.of("id", track, "name", "VIA 3 BIS")), 13L);
+        assertEquals("VIA 3 BIS", names.findAll(InfrastructureNameRepository.Kind.TRACK).get(track));
     }
 
     /** El total pondera cada actividad por su peso, por via y por paquete; lo retirado en el origen deja de contar. */
@@ -2948,6 +3120,15 @@ class BusinessLayerTest extends PostgreSQLTestContainer {
 
     private static ActivityProgressResponse activity(ProgressSummaryResponse summary, String code) {
         return summary.activities().stream().filter(activity -> activity.activityCode().equals(code)).findFirst().orElseThrow();
+    }
+
+    private static ProductionDashboardResponse.ActivityProgress activity(ProductionDashboardResponse panel, String code) {
+        return panel.activities().stream().filter(activity -> activity.code().equals(code)).findFirst().orElseThrow();
+    }
+
+    private static BigDecimal sumOf(ProductionDashboardResponse.ActivityProgress activity,
+                                    Function<ProductionDashboardResponse.MonthlyWork, BigDecimal> figure) {
+        return activity.months().stream().map(figure).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private TrackProgressResponse.Cell cell(long track, UUID elementId, String activityCode) {
