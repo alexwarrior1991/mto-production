@@ -14,7 +14,7 @@ Rama `claude/bold-knuth-kmrlp0` en los tres repositorios. Cada tarea lleva sus p
   `GET /progress/dashboard`. Pruebas contra PostgreSQL.
 - [x] **5. PDF y Excel**: las piezas de exportación de `mto-maintenance`, sin las de vías, más la curva y las barras de
   avance; `?format=xlsx|pdf`.
-- [ ] **6. mto-frontend** y **7. mto-backoffice**: la pantalla, a la par.
+- [x] **6. mto-frontend** y **7. mto-backoffice**: la pantalla, a la par.
 
 **Lo que es fácil que falle**
 
